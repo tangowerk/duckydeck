@@ -1,6 +1,6 @@
 # Maintainer: tangowerk <254331885+tangowerk@users.noreply.github.com>
 pkgname=duckydeck
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc='Elgato Stream Deck + integration for Omarchy'
 arch=('x86_64')
