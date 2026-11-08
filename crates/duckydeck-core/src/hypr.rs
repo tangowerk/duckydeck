@@ -15,11 +15,34 @@ pub const SCROLL_ACTION: &str = "window.workspace_scroll";
 pub const WORKSPACE_ACTION: &str = "window.workspace";
 pub const EQUALIZE_ACTION: &str = "window.equalize";
 
-/// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/<name>`.
+/// `$XDG_RUNTIME_DIR/hypr/<instance>/<name>` of the running Hyprland.
+///
+/// The systemd user manager outlives Hyprland, so `HYPRLAND_INSTANCE_SIGNATURE`
+/// may name a dead instance (or be missing when the daemon started first).
+/// It is used only when its event socket exists; otherwise the most recently
+/// modified instance directory with an event socket wins. Call this again on
+/// every reconnect, as a Hyprland restart changes the signature.
 pub fn socket_path(name: &str) -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    Some(PathBuf::from(runtime).join("hypr").join(sig).join(name))
+    let hypr = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
+    let env = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE");
+    instance_dir(&hypr, env.as_deref()).map(|dir| dir.join(name))
+}
+
+fn instance_dir(hypr: &std::path::Path, env: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    const EVENTS: &str = ".socket2.sock";
+    if let Some(sig) = env {
+        let dir = hypr.join(sig);
+        if dir.join(EVENTS).exists() {
+            return Some(dir);
+        }
+    }
+    std::fs::read_dir(hypr)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|dir| dir.join(EVENTS).exists())
+        .max_by_key(|dir| dir.metadata().and_then(|m| m.modified()).ok())
+        .or_else(|| env.map(|sig| hypr.join(sig)))
 }
 
 /// What an event means for the workspace state.
@@ -221,6 +244,24 @@ pub fn dispatch_ok(reply: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instance_dir_skips_stale_signature() {
+        let hypr = std::env::temp_dir().join(format!("dd-hypr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&hypr);
+        std::fs::create_dir_all(hypr.join("dead")).unwrap();
+        std::fs::create_dir_all(hypr.join("live")).unwrap();
+        std::fs::write(hypr.join("live/.socket2.sock"), "").unwrap();
+        let dead = std::ffi::OsStr::new("dead");
+        let live = std::ffi::OsStr::new("live");
+        assert_eq!(instance_dir(&hypr, Some(dead)), Some(hypr.join("live")));
+        assert_eq!(instance_dir(&hypr, None), Some(hypr.join("live")));
+        assert_eq!(instance_dir(&hypr, Some(live)), Some(hypr.join("live")));
+        std::fs::remove_file(hypr.join("live/.socket2.sock")).unwrap();
+        assert_eq!(instance_dir(&hypr, Some(dead)), Some(hypr.join("dead")));
+        assert_eq!(instance_dir(&hypr, None), None);
+        std::fs::remove_dir_all(&hypr).unwrap();
+    }
 
     #[test]
     fn equalize_plan() {

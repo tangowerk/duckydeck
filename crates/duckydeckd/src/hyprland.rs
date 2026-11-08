@@ -29,15 +29,27 @@ const RECONNECT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub async fn run(mut dispatches: UnboundedReceiver<Request>, events: UnboundedSender<DeckEvent>) {
-    let (Some(cmd), Some(ev)) = (
-        hypr::socket_path(".socket.sock"),
-        hypr::socket_path(".socket2.sock"),
-    ) else {
-        tracing::warn!("not running under Hyprland: window actions disabled");
-        while dispatches.recv().await.is_some() {}
-        return;
-    };
     loop {
+        // Resolved on every attempt: Hyprland may start after the daemon or
+        // restart with a new instance signature.
+        let (Some(cmd), Some(ev)) = (
+            hypr::socket_path(".socket.sock"),
+            hypr::socket_path(".socket2.sock"),
+        ) else {
+            tracing::debug!("no running Hyprland instance yet");
+            let wait = tokio::time::sleep(RECONNECT);
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    () = &mut wait => break,
+                    d = dispatches.recv() => match d {
+                        Some(_) => tracing::warn!("no running Hyprland instance: window action dropped"),
+                        None => return,
+                    },
+                }
+            }
+            continue;
+        };
         match watch(&cmd, &ev, &mut dispatches, &events).await {
             Ok(true) => return,
             Ok(false) => tracing::info!("Hyprland event socket closed"),
