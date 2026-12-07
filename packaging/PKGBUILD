@@ -22,6 +22,8 @@ prepare() {
 build() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # Keep the builder's home and build directory out of the binaries.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home/user --remap-path-prefix=$srcdir=/build"
   cargo build --frozen --release -p duckydeckd -p duckydeck-cli
 }
 
