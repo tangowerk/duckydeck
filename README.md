@@ -35,8 +35,11 @@ Runs on its own; with [luneo](https://github.com/tangowerk/luneo) it becomes par
 - 🎨 **Your colors.** A small `theme.toml` (or none: a built-in dark theme), any fontconfig font.
 - 🪶 **Small and quiet.** One Rust daemon, ~14 MB RAM, events instead of polling, no network, no telemetry, no root.
 
-Supported devices: Stream Deck + (USB `0fd9:0084`) and Stream Deck + XL (`0fd9:00c6`); more
-models are on the way. Profiles are made for one model (`device = "plus_xl"` for the XL).
+Supported devices: every Elgato Stream Deck – Mini (all revisions), Stream Deck Original
+and MK.2, XL, Neo, Pedal, Stream Deck + and + XL, and the modules. Each model family has a
+built-in profile; your profiles name the model they are made for (`device = "mk2"`, `"mini"`,
+`"xl"`, `"neo"`, `"pedal"`, `"plus"` – the default – or `"plus_xl"`). Decks without dials
+get volume, mute and brightness as keys; the Neo's touch keys turn the pages.
 Window and workspace actions need Hyprland; everything else works on any Wayland desktop.
 
 ## Install
@@ -136,8 +139,8 @@ accent = "#ff8a3d"        # optional: lighter_background, muted, red, mode = "li
 | `capture` | `screenshot`, `color_picker`, `ocr`, `qr` |
 | `launcher` | `terminal`, `browser`, `files`, `app` (`app = "<desktop-entry id>"`, e.g. `"org.gnome.Calculator"`) |
 | `window` (Hyprland) | `workspace`, `move_to_workspace`, `close`, `float`, `fullscreen`, `pseudo`, `split`, `focus`, `move`, `scratchpad`, `to_monitor`, `equalize`, `dispatch` |
-| `media` | `play_pause`, `next`, `previous`, `output_switch` (keys); `volume`, `mic`, `app_volume` (dials) |
-| `display` | `brightness` (dial) |
+| `media` | `play_pause`, `next`, `previous`, `output_switch`, `volume_up`, `volume_down`, `mute`, `mic_mute` (keys); `volume`, `mic`, `app_volume` (dials) |
+| `display` | `brightness_up`, `brightness_down` (keys); `brightness` (dial) |
 | `window` (dial, Hyprland) | `workspace_scroll` |
 | `structure` | `folder`, `page`, `back`, `profile`, `multi`, `toggle`; `page_scroll` (dial) |
 | `script` | your own scripts, see below |
@@ -193,7 +196,7 @@ sudo pacman -R luneodeck
 systemctl --user stop luneodeck
 cargo run -p luneodeckd -- --debug
 LUNEODECK_FAKE_DEVICE=1 cargo run -p luneodeckd   # no device: renders to $XDG_RUNTIME_DIR/luneodeck/fake/deck.png
-                                                  # (=plus_xl fakes a Stream Deck + XL)
+                                                  # (or a model id: =mk2, =plus_xl …)
 scripts/check.sh                                  # fmt + clippy + tests
 ```
 

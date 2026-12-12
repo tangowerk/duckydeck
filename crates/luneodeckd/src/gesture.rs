@@ -35,6 +35,8 @@ pub enum Gesture {
     StripTap(u16, u16),
     StripLongPress(u16, u16),
     StripSwipe((u16, u16), (u16, u16)),
+    /// Previous (-1) or next (+1) page: the Neo's touch keys.
+    PageStep(i8),
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +73,7 @@ impl Recognizer {
             Input::StripTap(x, y) => vec![Gesture::StripTap(x, y)],
             Input::StripLongPress(x, y) => vec![Gesture::StripLongPress(x, y)],
             Input::StripSwipe(a, b) => vec![Gesture::StripSwipe(a, b)],
+            Input::TouchPoint(i) => vec![Gesture::PageStep(if i == 0 { -1 } else { 1 })],
         }
     }
 

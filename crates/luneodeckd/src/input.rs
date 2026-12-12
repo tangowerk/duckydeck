@@ -15,6 +15,8 @@ pub enum Input {
     StripTap(u16, u16),
     StripLongPress(u16, u16),
     StripSwipe((u16, u16), (u16, u16)),
+    /// One of the Stream Deck Neo's two touch keys (0 = left).
+    TouchPoint(u8),
 }
 
 impl Input {
@@ -29,9 +31,8 @@ impl Input {
             DeviceStateUpdate::TouchScreenPress(x, y) => Self::StripTap(x, y),
             DeviceStateUpdate::TouchScreenLongPress(x, y) => Self::StripLongPress(x, y),
             DeviceStateUpdate::TouchScreenSwipe(a, b) => Self::StripSwipe(a, b),
-            DeviceStateUpdate::TouchPointDown(_) | DeviceStateUpdate::TouchPointUp(_) => {
-                return None;
-            }
+            DeviceStateUpdate::TouchPointDown(i) => Self::TouchPoint(i),
+            DeviceStateUpdate::TouchPointUp(_) => return None,
         })
     }
 
@@ -60,6 +61,7 @@ impl Input {
             ("EncoderTwist", 2) => Self::EncoderTwist(u8_at(0)?, i8::try_from(n[1]).ok()?),
             ("TouchScreenPress", 2) => Self::StripTap(u16_at(0)?, u16_at(1)?),
             ("TouchScreenLongPress", 2) => Self::StripLongPress(u16_at(0)?, u16_at(1)?),
+            ("TouchPointDown", 1) => Self::TouchPoint(u8_at(0)?),
             ("TouchScreenSwipe", 4) => {
                 Self::StripSwipe((u16_at(0)?, u16_at(1)?), (u16_at(2)?, u16_at(3)?))
             }
@@ -93,5 +95,9 @@ mod tests {
         assert_eq!(Input::parse("ButtonDown(300)"), None);
         assert_eq!(Input::parse("Nope(1)"), None);
         assert_eq!(Input::parse("EncoderTwist(0)"), None);
+        assert_eq!(
+            Input::parse("TouchPointDown(1)"),
+            Some(Input::TouchPoint(1))
+        );
     }
 }

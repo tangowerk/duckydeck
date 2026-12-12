@@ -1,0 +1,58 @@
+# Default profile for the Stream Deck (Original, MK.2), shipped with luneodeck.
+# Copy to ~/.config/luneodeck/profiles/<name>.toml and edit; changes reload live.
+# Check a file without restarting: `luneodeck check`.
+
+name = "Default"
+device = "mk2"
+
+# 15 keys, 5 per row, top row first.
+[[pages]]
+keys = [
+  { action = "window.workspace", args = { n = 1 } },
+  { action = "window.workspace", args = { n = 2 } },
+  { action = "window.workspace", args = { n = 3 } },
+  { action = "window.workspace", args = { n = 4 } },
+  { action = "window.workspace", args = { n = 5 } },
+
+  { action = "launcher.terminal" },
+  { action = "launcher.browser" },
+  { action = "launcher.files" },
+  { action = "capture.screenshot" },
+  { action = "capture.ocr" },
+
+  { action = "media.play_pause" },
+  { action = "media.volume_down" },
+  { action = "media.volume_up" },
+  { action = "media.mute" },
+  { action = "structure.page", args = { to = "next" } },
+]
+
+[[pages]]
+keys = [
+  { action = "media.previous" },
+  { action = "media.next" },
+  { action = "media.output_switch" },
+  { action = "media.mic_mute" },
+  { action = "capture.qr" },
+
+  { action = "window.close" },
+  { action = "window.float" },
+  { action = "window.fullscreen" },
+  { action = "window.split" },
+  { action = "window.scratchpad" },
+
+  { action = "display.brightness_down" },
+  { action = "display.brightness_up" },
+  { action = "system.bluetooth" },
+  { action = "structure.folder", args = { folder = "power" }, label = "Power", icon = "power" },
+  { action = "structure.page", args = { to = "next" } },
+]
+
+[folders.power]
+keys = [
+  { action = "system.lock" },
+  { action = "system.suspend" },
+  { action = "system.logout" },
+  { action = "system.reboot" },
+  { action = "system.shutdown" },
+]

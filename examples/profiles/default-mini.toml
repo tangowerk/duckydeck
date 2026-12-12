@@ -1,0 +1,46 @@
+# Default profile for the Stream Deck Mini, shipped with luneodeck.
+# Copy to ~/.config/luneodeck/profiles/<name>.toml and edit; changes reload live.
+# Check a file without restarting: `luneodeck check`.
+
+name = "Default Mini"
+device = "mini"
+
+# 6 keys, 3 per row. The last key of each page turns the page.
+[[pages]]
+keys = [
+  { action = "media.previous" },
+  { action = "media.play_pause" },
+  { action = "media.next" },
+  { action = "media.volume_down" },
+  { action = "media.volume_up" },
+  { action = "structure.page", args = { to = "next" } },
+]
+
+[[pages]]
+keys = [
+  { action = "media.mute" },
+  { action = "media.mic_mute" },
+  { action = "media.output_switch" },
+  { action = "launcher.terminal" },
+  { action = "launcher.browser" },
+  { action = "structure.page", args = { to = "next" } },
+]
+
+[[pages]]
+keys = [
+  { action = "capture.screenshot" },
+  { action = "capture.ocr" },
+  { action = "launcher.files" },
+  { action = "system.lock" },
+  { action = "structure.folder", args = { folder = "power" }, label = "Power", icon = "power" },
+  { action = "structure.page", args = { to = "next" } },
+]
+
+# A folder shows a back key in its last slot automatically.
+[folders.power]
+keys = [
+  { action = "system.suspend" },
+  { action = "system.reboot" },
+  { action = "system.shutdown" },
+  { action = "system.logout" },
+]

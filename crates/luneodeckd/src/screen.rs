@@ -472,6 +472,9 @@ impl Screen {
     }
 
     pub fn draw_strip(&mut self, deck: &mut Deck) -> Result<()> {
+        if !self.store.model().has_strip() {
+            return Ok(());
+        }
         let now = Instant::now();
         if self.overlay_until.is_some_and(|t| t <= now) {
             self.overlay_until = None;
@@ -680,7 +683,7 @@ impl Screen {
 
     /// Segment (and dial) under strip position `x`.
     fn strip_segment(&self, x: u16) -> u8 {
-        let last = self.store.model().dials() - 1;
+        let last = self.store.model().dials().saturating_sub(1);
         u8::try_from((usize::from(x) / SEGMENT_W as usize).min(last)).unwrap_or(0)
     }
 
@@ -768,6 +771,10 @@ impl Screen {
                     self.dial_job(encoder, |d| Job::Twist(d, i32::from(delta)));
                 }
                 self.touch_dials(deck)
+            }
+            Gesture::PageStep(dir) => {
+                let press = self.nav.step_page(&self.store.current, isize::from(dir));
+                self.handle(deck, press, false)
             }
             Gesture::StripSwipe((x0, _), (x1, _)) if x0.abs_diff(x1) >= SWIPE_MIN => {
                 let press = self
@@ -1060,6 +1067,9 @@ impl Screen {
     /// Strip segment above encoder `seg`: icon and label of its dial, or
     /// its level once known.
     fn segment(&mut self, deck: &mut Deck, seg: u8, pressed: bool) -> Result<()> {
+        if usize::from(seg) >= self.store.model().dials() {
+            return Ok(());
+        }
         let nav = self.nav.clone();
         let img = self.segment_image(&nav, seg, pressed)?;
         deck.out.set_strip(u16::from(seg) * SEGMENT_W as u16, &img)

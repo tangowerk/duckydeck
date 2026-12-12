@@ -1,5 +1,5 @@
 //! Stream Deck connection: discovery, input thread and udev hotplug.
-//! With `LUNEODECK_FAKE_DEVICE=1` (or `=plus_xl` for a Stream Deck + XL) a
+//! With `LUNEODECK_FAKE_DEVICE=1` (or a model id such as `plus_xl`, `mk2`) a
 //! fake deck renders to a PNG and reads input lines (fixture format) from stdin.
 
 use std::io::BufRead;
@@ -83,16 +83,22 @@ impl Deck {
     }
 }
 
-/// The supported model behind a device kind.
-fn model_of(kind: Kind) -> Option<Model> {
+/// The layout family of a device kind.
+fn model_of(kind: Kind) -> Model {
     match kind {
-        Kind::Plus => Some(Model::Plus),
-        Kind::PlusXl => Some(Model::PlusXl),
-        _ => None,
+        Kind::Mini | Kind::MiniMk2 | Kind::MiniDiscord | Kind::MiniMk2Module => Model::Mini,
+        Kind::Original | Kind::OriginalV2 | Kind::Mk2 | Kind::Mk2Scissor | Kind::Mk2Module => {
+            Model::Mk2
+        }
+        Kind::Xl | Kind::XlV2 | Kind::XlV2Module => Model::Xl,
+        Kind::Neo => Model::Neo,
+        Kind::Pedal => Model::Pedal,
+        Kind::Plus => Model::Plus,
+        Kind::PlusXl => Model::PlusXl,
     }
 }
 
-/// Opens the first supported Stream Deck; input starts with [`Deck::start_input`].
+/// Opens the first Stream Deck; input starts with [`Deck::start_input`].
 pub fn connect() -> Result<Deck> {
     if let Some(model) = fake_model() {
         return Ok(Deck {
@@ -103,10 +109,11 @@ pub fn connect() -> Result<Deck> {
         });
     }
     let hid = new_hidapi().context("hidapi init")?;
-    let (kind, model, serial) = list_devices(&hid)
+    let (kind, serial) = list_devices(&hid)
         .into_iter()
-        .find_map(|(k, serial)| Some((k, model_of(k)?, serial)))
-        .context("no supported Stream Deck found")?;
+        .next()
+        .context("no Stream Deck found")?;
+    let model = model_of(kind);
     let out = StreamDeck::connect(&hid, kind, &serial).context("open output handle")?;
     let input = StreamDeck::connect(&hid, kind, &serial).context("open input handle")?;
     Ok(Deck {

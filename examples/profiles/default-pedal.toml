@@ -1,0 +1,14 @@
+# Default profile for the Stream Deck Pedal, shipped with luneodeck.
+# Copy to ~/.config/luneodeck/profiles/<name>.toml and edit; changes reload live.
+# Check a file without restarting: `luneodeck check`.
+
+name = "Default Pedal"
+device = "pedal"
+
+# 3 pedals, left to right; no display.
+[[pages]]
+keys = [
+  { action = "media.previous" },
+  { action = "media.play_pause" },
+  { action = "media.next" },
+]

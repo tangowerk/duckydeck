@@ -717,10 +717,10 @@ keys = [{ action = "capture.qr" }]
         create(&dir, "dev", "Dev", None, plus).unwrap();
         create(&dir, "dev2", "Dev 2", Some("default"), plus).unwrap();
         create(&dir, "big", "Big", None, Model::PlusXl).unwrap();
-        create(&dir, "big2", "Big 2", Some("default-xl"), plus).unwrap();
+        create(&dir, "big2", "Big 2", Some("default-plus-xl"), plus).unwrap();
         assert!(create(&dir, "dev", "x", None, plus).is_err());
         assert!(create(&dir, "default", "x", None, plus).is_err());
-        assert!(create(&dir, "default-xl", "x", None, plus).is_err());
+        assert!(create(&dir, "default-plus-xl", "x", None, plus).is_err());
         assert!(create(&dir, "Bad Id", "x", None, plus).is_err());
         assert!(create(&dir, "dev3", " ", None, plus).is_err());
         let loaded = Loaded::load(&dir).unwrap();

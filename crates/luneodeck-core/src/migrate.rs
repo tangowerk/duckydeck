@@ -44,7 +44,7 @@ fn xdg(var: &str, fallback: &str) -> Option<PathBuf> {
 }
 
 /// duckydeck's built-in profiles were `omarchy` and `omarchy-xl`; they are
-/// `default` and `default-xl` now. Rewrites `profile` in `config.toml`
+/// `default` and `default-plus-xl` now. Rewrites `profile` in `config.toml`
 /// unless the user has an own profile of the old name.
 fn rename_builtin_profile(dir: &Path) {
     let path = dir.join("config.toml");
@@ -56,7 +56,7 @@ fn rename_builtin_profile(dir: &Path) {
     };
     let new = match doc.get("profile").and_then(|v| v.as_str()) {
         Some("omarchy") => "default",
-        Some("omarchy-xl") => "default-xl",
+        Some("omarchy-xl") => "default-plus-xl",
         _ => return,
     };
     let old = doc
@@ -167,7 +167,7 @@ mod tests {
         rename_builtin_profile(&d);
         assert_eq!(
             std::fs::read_to_string(d.join("config.toml")).unwrap(),
-            "brightness = 40\nprofile = \"default-xl\" # mine\n"
+            "brightness = 40\nprofile = \"default-plus-xl\" # mine\n"
         );
         // An own profile of that name stays referenced.
         std::fs::create_dir_all(d.join("profiles")).unwrap();

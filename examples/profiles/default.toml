@@ -74,9 +74,9 @@ dials = [
 [folders.system]
 keys = [
   { action = "system.bluetooth" },
-  { action = "system.power_profile", args = { profile = "power-saver" } },
-  { action = "system.power_profile", args = { profile = "balanced" } },
-  { action = "system.power_profile", args = { profile = "performance" } },
+  { action = "system.power_profile", args = { profile = "power-saver" }, label = "Saver" },
+  { action = "system.power_profile", args = { profile = "balanced" }, label = "Balanced" },
+  { action = "system.power_profile", args = { profile = "performance" }, label = "Fast" },
   { action = "system.keyboard_backlight" },
 ]
 

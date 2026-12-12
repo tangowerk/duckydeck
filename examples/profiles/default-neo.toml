@@ -1,0 +1,39 @@
+# Default profile for the Stream Deck Neo, shipped with luneodeck.
+# Copy to ~/.config/luneodeck/profiles/<name>.toml and edit; changes reload live.
+# Check a file without restarting: `luneodeck check`.
+
+name = "Default Neo"
+device = "neo"
+
+# 8 keys, 4 per row. The two touch keys below turn the pages.
+[[pages]]
+keys = [
+  { action = "window.workspace", args = { n = 1 } },
+  { action = "window.workspace", args = { n = 2 } },
+  { action = "launcher.terminal" },
+  { action = "launcher.browser" },
+  { action = "media.play_pause" },
+  { action = "media.volume_down" },
+  { action = "media.volume_up" },
+  { action = "media.mute" },
+]
+
+[[pages]]
+keys = [
+  { action = "capture.screenshot" },
+  { action = "capture.ocr" },
+  { action = "media.output_switch" },
+  { action = "media.mic_mute" },
+  { action = "media.previous" },
+  { action = "media.next" },
+  { action = "system.lock" },
+  { action = "structure.folder", args = { folder = "power" }, label = "Power", icon = "power" },
+]
+
+[folders.power]
+keys = [
+  { action = "system.suspend" },
+  { action = "system.logout" },
+  { action = "system.reboot" },
+  { action = "system.shutdown" },
+]

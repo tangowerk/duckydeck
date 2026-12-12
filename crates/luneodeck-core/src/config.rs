@@ -17,18 +17,42 @@ pub const FOLDER_ACTION: &str = "structure.folder";
 /// The default profile, also shipped as an example.
 pub const DEFAULT_PROFILE: &str = include_str!("../../../examples/profiles/default.toml");
 pub const DEFAULT_PROFILE_ID: &str = "default";
-/// The default profile for the Stream Deck + XL.
-pub const DEFAULT_PROFILE_XL: &str = include_str!("../../../examples/profiles/default-xl.toml");
+/// Built-in default profile of every model (also shipped as examples,
+/// `examples/profiles/<id>.toml`).
+pub const BUILTIN_PROFILES: [(Model, &str); 7] = [
+    (
+        Model::Mini,
+        include_str!("../../../examples/profiles/default-mini.toml"),
+    ),
+    (
+        Model::Mk2,
+        include_str!("../../../examples/profiles/default-mk2.toml"),
+    ),
+    (
+        Model::Xl,
+        include_str!("../../../examples/profiles/default-xl.toml"),
+    ),
+    (
+        Model::Neo,
+        include_str!("../../../examples/profiles/default-neo.toml"),
+    ),
+    (
+        Model::Pedal,
+        include_str!("../../../examples/profiles/default-pedal.toml"),
+    ),
+    (Model::Plus, DEFAULT_PROFILE),
+    (
+        Model::PlusXl,
+        include_str!("../../../examples/profiles/default-plus-xl.toml"),
+    ),
+];
 
 /// Source of a built-in profile, used while it has no file of its own.
 pub fn builtin(id: &str) -> Option<&'static str> {
-    if id == DEFAULT_PROFILE_ID {
-        Some(DEFAULT_PROFILE)
-    } else if id == Model::PlusXl.default_profile() {
-        Some(DEFAULT_PROFILE_XL)
-    } else {
-        None
-    }
+    BUILTIN_PROFILES
+        .iter()
+        .find(|(m, _)| m.default_profile() == id)
+        .map(|(_, src)| *src)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -166,14 +190,14 @@ impl Profile {
 
     /// Built-in profiles for every model, by id.
     pub fn defaults() -> Result<BTreeMap<String, Self>, ConfigError> {
-        let xl = Self::parse(
-            DEFAULT_PROFILE_XL,
-            Path::new("examples/profiles/default-xl.toml"),
-        )?;
-        Ok(BTreeMap::from([
-            (DEFAULT_PROFILE_ID.to_owned(), Self::default_profile()?),
-            (Model::PlusXl.default_profile().to_owned(), xl),
-        ]))
+        BUILTIN_PROFILES
+            .iter()
+            .map(|(m, src)| {
+                let id = m.default_profile();
+                let path = PathBuf::from(format!("examples/profiles/{id}.toml"));
+                Ok((id.to_owned(), Self::parse(src, &path)?))
+            })
+            .collect()
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -506,7 +530,18 @@ mod tests {
             ))
             .contains("at most 6")
         );
-        assert!(err("name = \"T\"\ndevice = \"mini\"\n[[pages]]").contains("device"));
+        assert!(err("name = \"T\"\ndevice = \"tiny\"\n[[pages]]").contains("device"));
+        // Decks without dials take no dials.
+        assert!(
+            err("name = \"T\"\ndevice = \"mk2\"\n[[pages]]\ndials = [{}]").contains("at most 0")
+        );
+        let sixteen = [r#"{ action = "a" }"#; 16].join(",");
+        assert!(
+            err(&format!(
+                "name = \"T\"\ndevice = \"mk2\"\n[[pages]]\nkeys = [{sixteen}]"
+            ))
+            .contains("at most 15")
+        );
         Ok(())
     }
 
@@ -520,10 +555,21 @@ mod tests {
         assert_eq!(plus.profiles.keys().collect::<Vec<_>>(), ["default"]);
         assert_eq!(plus.config.profile, "default");
         let xl = loaded.for_model(Model::PlusXl);
-        assert_eq!(xl.profiles.keys().collect::<Vec<_>>(), ["default-xl"]);
-        assert_eq!(xl.config.profile, "default-xl");
-        loaded.config.profile = "default-xl".into();
-        assert_eq!(loaded.for_model(Model::PlusXl).config.profile, "default-xl");
+        assert_eq!(xl.profiles.keys().collect::<Vec<_>>(), ["default-plus-xl"]);
+        assert_eq!(xl.config.profile, "default-plus-xl");
+        loaded.config.profile = "default-plus-xl".into();
+        assert_eq!(
+            loaded.for_model(Model::PlusXl).config.profile,
+            "default-plus-xl"
+        );
+        for m in Model::ALL {
+            let mine = loaded.for_model(m);
+            assert_eq!(
+                mine.profiles.keys().collect::<Vec<_>>(),
+                [m.default_profile()]
+            );
+            assert_eq!(mine.profiles[m.default_profile()].device, m);
+        }
         assert_eq!(loaded.for_model(Model::Plus).config.profile, "default");
         Ok(())
     }
@@ -557,7 +603,16 @@ mod tests {
         let loaded = Loaded::load(&dir)?;
         assert_eq!(
             loaded.profiles.keys().collect::<Vec<_>>(),
-            ["default", "default-xl", "work"]
+            [
+                "default",
+                "default-mini",
+                "default-mk2",
+                "default-neo",
+                "default-pedal",
+                "default-plus-xl",
+                "default-xl",
+                "work"
+            ]
         );
 
         std::fs::write(dir.join("config.toml"), "profile = \"nope\"")?;
