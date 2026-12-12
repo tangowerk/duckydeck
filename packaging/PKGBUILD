@@ -6,8 +6,11 @@ pkgdesc='Elgato Stream Deck daemon for Linux desktops'
 arch=('x86_64')
 url='https://github.com/tangowerk/luneodeck'
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'systemd-libs' 'libpulse' 'wireplumber' 'fontconfig' 'libnotify')
-optdepends=('hyprland: window and workspace actions'
+depends=('gcc-libs' 'glibc' 'systemd-libs' 'fontconfig' 'libnotify')
+# Audio speaks the PulseAudio protocol itself: pipewire-pulse (or PulseAudio) must run.
+optdepends=('pipewire-pulse: volume, microphone and app volume'
+            'libpulse: audio output switch key (pactl)'
+            'hyprland: window and workspace actions'
             'brightnessctl: brightness dial and keyboard backlight key'
             'bluez-utils: Bluetooth key'
             'power-profiles-daemon: power profile keys'

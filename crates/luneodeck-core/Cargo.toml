@@ -14,8 +14,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "sync"] }
 tracing.workspace = true
+# Audio levels and streams over the PulseAudio protocol (pipewire-pulse), pure Rust.
+pulseaudio = "0.3.2"
 toml_edit = { version = "0.25.15", default-features = false, features = ["parse", "display"] }
 
 [dev-dependencies]

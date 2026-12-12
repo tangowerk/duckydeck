@@ -105,6 +105,31 @@ const BUILTINS: &[Builtin] = &[
         &[PLAYER],
     ),
     ("media.volume", "Volume", "volume", Slot::Dial, &[STEP]),
+    // Keys for decks without dials, same jobs as the dials.
+    ("media.volume_up", "Vol +", "volume", Slot::Key, &[STEP]),
+    (
+        "media.volume_down",
+        "Vol -",
+        "volume-low",
+        Slot::Key,
+        &[STEP],
+    ),
+    ("media.mute", "Mute", "volume-off", Slot::Key, &[]),
+    ("media.mic_mute", "Mic", "mic-off", Slot::Key, &[]),
+    (
+        "display.brightness_up",
+        "Bright +",
+        "brightness",
+        Slot::Key,
+        &[STEP],
+    ),
+    (
+        "display.brightness_down",
+        "Bright -",
+        "brightness-low",
+        Slot::Key,
+        &[STEP],
+    ),
     ("media.mic", "Microphone", "mic", Slot::Dial, &[]),
     (
         "media.app_volume",
@@ -250,6 +275,14 @@ pub fn items(
     let mut all: Vec<Item> = catalog_items.chain(builtins).chain(scripts).collect();
     all.sort_by(|a, b| a.id.cmp(&b.id));
     all
+}
+
+/// Label and icon of a built-in Rust action.
+pub fn builtin(id: &str) -> Option<(&'static str, &'static str)> {
+    BUILTINS
+        .iter()
+        .find(|b| b.0 == id)
+        .map(|&(_, label, icon, _, _)| (label, icon))
 }
 
 fn group(id: &str) -> String {

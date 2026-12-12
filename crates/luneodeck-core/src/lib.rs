@@ -22,6 +22,7 @@ pub mod media;
 pub mod migrate;
 pub mod model;
 pub mod nav;
+pub mod pulse;
 
 pub use command::{
     CommandError, CommandOutput, CommandRunner, CommandSpec, RecordingRunner, TokioRunner,

@@ -76,41 +76,6 @@ run      = ["sh", "-c", "c=$(pactl get-default-sink); n=$(pactl list short sinks
 requires = ["pactl"]
 text     = { builtin = "audio-output", refresh = ["audio"] }
 
-# Keys for decks without dials.
-[media.volume_up]
-label    = "Vol +"
-icon     = "volume"
-run      = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "{step}%+"]
-defaults = { step = 5 }
-
-[media.volume_down]
-label    = "Vol -"
-icon     = "volume-low"
-run      = ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "{step}%-"]
-defaults = { step = 5 }
-
-[media.mute]
-label = "Mute"
-icon  = "volume-off"
-run   = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
-
-[media.mic_mute]
-label = "Mic"
-icon  = "mic-off"
-run   = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]
-
-[display.brightness_up]
-label    = "Bright +"
-icon     = "brightness"
-run      = ["brightnessctl", "-q", "set", "{step}%+"]
-defaults = { step = 5 }
-
-[display.brightness_down]
-label    = "Bright -"
-icon     = "brightness-low"
-run      = ["brightnessctl", "-q", "set", "{step}%-"]
-defaults = { step = 5 }
-
 # ── Capture ───────────────────────────────────────────────────────────
 # Saved to the pictures folder and copied to the clipboard.
 [capture.screenshot]

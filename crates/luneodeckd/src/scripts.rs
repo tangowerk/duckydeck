@@ -4,8 +4,8 @@
 //! Default scripts get one process per event (the event is their only stdin
 //! line). Persistent scripts run as long as a profile uses them, read every
 //! event on stdin and send updates whenever they like. Every change goes
-//! out as one full map. Like `pactl subscribe` in [`levels`](crate::levels),
-//! these are streaming children, so they use `tokio::process` directly.
+//! out as one full map. These are streaming children, so they use
+//! `tokio::process` directly.
 
 use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;

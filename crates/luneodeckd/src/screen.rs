@@ -956,6 +956,14 @@ impl Screen {
             let _ = self.hypr_tx.send(hyprland::Request::Equalize);
             return;
         }
+        if let Some((dial, turn)) = Dial::from_key(b) {
+            let job = match turn {
+                Some(delta) => Job::Twist(dial, delta),
+                None => Job::Press(dial),
+            };
+            let _ = self.jobs.send(job);
+            return;
+        }
         if let Some(key) = MediaKey::from_binding(b) {
             let wanted = media::wanted_player(b).map(str::to_owned);
             let _ = self.media_tx.send(mpris::Press { key, wanted });
@@ -1183,6 +1191,11 @@ impl Screen {
         if let Some(e) = self.catalog.get(&b.action) {
             return e.label.clone();
         }
+        if let Some((label, _)) = luneodeck_core::library::builtin(&b.action)
+            && !b.action.starts_with("structure.")
+        {
+            return label.to_owned();
+        }
         if b.action == FOLDER_ACTION {
             return b
                 .args
@@ -1276,6 +1289,11 @@ impl Screen {
         }
         if let Some(e) = self.catalog.get(&b.action) {
             return icons::get(e.icon_name(&b.args, self.toggles.get(&b.action).map(|t| t.on)));
+        }
+        if let Some((_, icon)) = luneodeck_core::library::builtin(&b.action)
+            && let Some(data) = icons::get(icon)
+        {
+            return Some(data);
         }
         let name = match b.action.as_str() {
             BACK_ACTION => "back".to_owned(),

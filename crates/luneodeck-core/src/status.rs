@@ -61,7 +61,7 @@ impl From<Option<String>> for Reading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Trigger {
-    /// A sink, source or the server changed (`pactl subscribe`).
+    /// A sink, source, stream or the server changed (audio server event).
     Audio,
     /// An MPRIS player appeared, left or changed its playback status.
     Media,
@@ -109,7 +109,8 @@ impl TextSource {
     /// Reads the current text.
     pub async fn read(&self, runner: &dyn CommandRunner) -> Reading {
         match self.builtin {
-            Some(Builtin::AudioOutput) => audio_output(runner).await.into(),
+            // Known to the daemon's audio client, which fills it in.
+            Some(Builtin::AudioOutput) => Reading::from(None),
             Some(Builtin::BluetoothDevice) => bluetooth_device(runner).await.into(),
             Some(Builtin::KeyboardBacklight) => keyboard_backlight(Path::new(LEDS_DIR)).into(),
             None => self.read_command(runner).await.into(),
@@ -127,23 +128,6 @@ impl TextSource {
             }
         }
     }
-}
-
-/// Short name of the default sink: node nick (e.g. "USB-C Audio" or the
-/// monitor name for HDMI), else the device description.
-pub async fn audio_output(runner: &dyn CommandRunner) -> Option<String> {
-    let out = runner
-        .run(&CommandSpec::new("pactl").args(["get-default-sink"]))
-        .await
-        .ok()
-        .filter(|o| o.success())?;
-    let name = out.stdout.trim().to_owned();
-    let list = runner
-        .run(&CommandSpec::new("pactl").args(["-f", "json", "list", "sinks"]))
-        .await
-        .ok()
-        .filter(|o| o.success())?;
-    sink_name(&list.stdout, &name)
 }
 
 const LEDS_DIR: &str = "/sys/class/leds";
@@ -202,27 +186,9 @@ pub fn connected_devices(stdout: &str) -> Option<String> {
     })
 }
 
-/// Short name of sink `name` in `pactl -f json list sinks` output.
-pub fn sink_name(json: &str, name: &str) -> Option<String> {
-    let sinks: serde_json::Value = serde_json::from_str(json).ok()?;
-    let sink = sinks
-        .as_array()?
-        .iter()
-        .find(|s| s.get("name").and_then(|n| n.as_str()) == Some(name))?;
-    let props = sink.get("properties");
-    ["node.nick", "device.description"]
-        .iter()
-        .filter_map(|k| props?.get(*k)?.as_str())
-        .chain(sink.get("description").and_then(|d| d.as_str()))
-        .map(str::trim)
-        .find(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::RecordingRunner;
 
     fn src(toml: &str) -> TextSource {
         toml::from_str(toml).unwrap()
@@ -252,23 +218,6 @@ mod tests {
         assert_eq!(json.from_command(true, "{garbled"), None);
     }
 
-    const SINKS: &str = r#"[
-      {"name":"usb","description":"USB-C Audio Analog Stereo",
-       "properties":{"node.nick":"USB-C Audio","device.description":"USB-C Audio"}},
-      {"name":"hdmi","description":"Radeon HD Audio Digital Stereo (HDMI) [PL3493WQ]",
-       "properties":{"node.nick":"PL3493WQ"}},
-      {"name":"bare","description":"Bare Sink","properties":{}}
-    ]"#;
-
-    #[test]
-    fn sink_names() {
-        assert_eq!(sink_name(SINKS, "usb"), Some("USB-C Audio".into()));
-        assert_eq!(sink_name(SINKS, "hdmi"), Some("PL3493WQ".into()));
-        assert_eq!(sink_name(SINKS, "bare"), Some("Bare Sink".into()));
-        assert_eq!(sink_name(SINKS, "gone"), None);
-        assert_eq!(sink_name("nope", "usb"), None);
-    }
-
     #[test]
     fn keyboard_backlight_steps() {
         let dir = std::env::temp_dir().join(format!("dd-leds-{}", std::process::id()));
@@ -288,12 +237,5 @@ mod tests {
         assert_eq!(connected_devices(one), Some("WH-1000XM4".into()));
         let two = "Device 11:22:33:44:55:66 WH-1000XM4\nDevice AA:BB:CC:DD:EE:FF MX Keys\n";
         assert_eq!(connected_devices(two), Some("WH-1000XM4 +1".into()));
-    }
-
-    #[tokio::test]
-    async fn audio_output_asks_pactl() {
-        let runner = RecordingRunner::new();
-        assert_eq!(audio_output(&runner).await, None);
-        assert_eq!(runner.command_lines()[0], "pactl get-default-sink");
     }
 }

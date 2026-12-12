@@ -41,6 +41,8 @@ built-in profile; your profiles name the model they are made for (`device = "mk2
 `"xl"`, `"neo"`, `"pedal"`, `"plus"` – the default – or `"plus_xl"`). Decks without dials
 get volume, mute and brightness as keys; the Neo's touch keys turn the pages.
 Window and workspace actions need Hyprland; everything else works on any Wayland desktop.
+Audio (volume, microphone, app volume) talks to PipeWire directly over its PulseAudio
+socket (`pipewire-pulse`, or PulseAudio itself) – no `pactl`/`wpctl` processes.
 
 ## Install
 

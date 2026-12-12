@@ -139,6 +139,7 @@ fn check_key(
         _ => {}
     }
     if MediaKey::from_binding(b).is_some()
+        || Dial::from_key(b).is_some()
         || [FOLDER_ACTION, BACK_ACTION, PAGE_ACTION, EQUALIZE_ACTION].contains(&a)
     {
         return Ok(());
@@ -166,6 +167,7 @@ fn check_script(scripts: &Scripts, b: &Binding, slot: Slot) -> Result<(), String
 fn not_a(b: &Binding, slot: &str, catalog: &Catalog) -> String {
     let known = catalog.get(&b.action).is_some()
         || Dial::from_binding(b).is_some()
+        || Dial::from_key(b).is_some()
         || b.action == SCROLL_ACTION
         || b.action == EQUALIZE_ACTION
         || MediaKey::from_binding(b).is_some()

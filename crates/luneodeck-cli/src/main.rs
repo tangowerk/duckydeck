@@ -325,8 +325,9 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["audio", "apps"] => {
-            let streams =
-                luneodeck_core::app_audio::read_streams(&luneodeck_core::TokioRunner).await;
+            use luneodeck_core::pulse::{Pulse, client_name};
+            let mut pulse = Pulse::connect(&client_name("luneodeck")).await?;
+            let streams = pulse.streams().await?;
             let apps = luneodeck_core::app_audio::apps(&streams);
             if json {
                 println!(

@@ -1,6 +1,6 @@
 //! External process execution.
 //!
-//! Every external process (wpctl, pactl, notify-send, apps) goes through
+//! Every external process (brightnessctl, notify-send, apps) goes through
 //! [`CommandRunner`]. Production uses [`TokioRunner`]; tests use
 //! [`RecordingRunner`], which never spawns anything.
 

@@ -1,15 +1,16 @@
 //! Status texts of catalog actions (`text` in the catalog).
 //!
 //! Each text is read at startup, shortly after a press of its action and on
-//! the events in its `refresh` list (audio from `pactl subscribe`, media
-//! from MPRIS). Every change goes out as one full map.
+//! the events in its `refresh` list (audio from the audio server, media
+//! from MPRIS). The default sink's name comes from the audio worker. Every
+//! change goes out as one full map.
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 use luneodeck_core::TokioRunner;
 use luneodeck_core::catalog::Catalog;
-use luneodeck_core::status::{TextSource, Trigger};
+use luneodeck_core::status::{Builtin, TextSource, Trigger};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::device::DeckEvent;
@@ -24,6 +25,8 @@ pub enum Msg {
     /// An action was pressed (its id).
     Press(String),
     Event(Trigger),
+    /// Short name of the default sink changed.
+    AudioOutput(Option<String>),
 }
 
 pub async fn run(
@@ -40,8 +43,9 @@ pub async fn run(
     }
     let (due_tx, mut due) = mpsc::unbounded_channel::<String>();
     let mut texts = Texts::new();
+    let mut output: Option<String> = None;
     for (id, s) in &sources {
-        set(&mut texts, id, read(id, s, &due_tx).await);
+        set(&mut texts, id, read(id, s, &output, &due_tx).await);
     }
     let _ = tx.send(DeckEvent::Texts(texts.clone()));
 
@@ -68,6 +72,15 @@ pub async fn run(
                                 }
                             }
                         }
+                        Msg::AudioOutput(o) => {
+                            output = o;
+                            ids.extend(
+                                sources
+                                    .iter()
+                                    .filter(|(_, s)| s.builtin == Some(Builtin::AudioOutput))
+                                    .map(|(id, _)| id.as_str()),
+                            );
+                        }
                         Msg::Event(t) => ids.extend(
                             sources
                                 .iter()
@@ -88,7 +101,7 @@ pub async fn run(
         let mut next = texts.clone();
         for id in ids {
             if let Some((_, s)) = sources.iter().find(|(s, _)| s == id) {
-                set(&mut next, id, read(id, s, &due_tx).await);
+                set(&mut next, id, read(id, s, &output, &due_tx).await);
             }
         }
         if next != texts {
@@ -102,7 +115,15 @@ pub async fn run(
 }
 
 /// Reads a text; schedules another read when the reading says so.
-async fn read(id: &str, s: &TextSource, due_tx: &UnboundedSender<String>) -> Option<String> {
+async fn read(
+    id: &str,
+    s: &TextSource,
+    output: &Option<String>,
+    due_tx: &UnboundedSender<String>,
+) -> Option<String> {
+    if s.builtin == Some(Builtin::AudioOutput) {
+        return output.clone();
+    }
     let r = s.read(&TokioRunner).await;
     if let Some(at) = r.due {
         let wait = at.duration_since(SystemTime::now()).unwrap_or_default();
