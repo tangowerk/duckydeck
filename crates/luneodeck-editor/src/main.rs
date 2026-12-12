@@ -8,6 +8,7 @@ mod state;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use anyhow::Context as _;
 use luneodeck_core::edit::{Kind, Location};
 use luneodeck_core::ipc::{Command, Preview};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
@@ -24,7 +25,7 @@ use state::State;
 mod ui {
     slint::include_modules!();
 }
-use ui::{Editor, IconData, ParamData, Row, SlotData};
+use ui::{Editor, IconData, NestedData, ParamData, Row, SlotData};
 
 /// Preview images of one page, and what they show.
 struct Shown {
@@ -266,6 +267,76 @@ fn wire(ui: &Editor, app: &Shared) {
         });
     }
     on!(on_default_icon, |a| a.state.set_icon(None));
+    on!(on_nested_remove, |a, i| a.state.edit_nested(|l| {
+        let i = usize::try_from(i)?;
+        anyhow::ensure!(i < l.len(), "no such entry");
+        l.remove(i);
+        Ok(())
+    }));
+    on!(on_nested_move, |a, i, by| a.state.edit_nested(|l| {
+        let i = usize::try_from(i)?;
+        let j = i
+            .checked_add_signed(by as isize)
+            .filter(|j| *j < l.len())
+            .context("cannot move further")?;
+        l.swap(i, j);
+        Ok(())
+    }));
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_nested_add(move |kind| {
+            let picked = w.upgrade().map(|ui| ui.get_picked()).unwrap_or_default();
+            act(&w, &app, |a| {
+                let entry = if kind == "wait" {
+                    toml::Value::Table(toml::Table::from_iter([(
+                        "delay_ms".to_owned(),
+                        toml::Value::Integer(250),
+                    )]))
+                } else {
+                    a.state.nested_action(&picked)?
+                };
+                a.state.edit_nested(|l| {
+                    l.push(entry);
+                    Ok(())
+                })
+            });
+        });
+    }
+    on!(on_nested_set, |a, i, field, value| {
+        let new_action = (field == "action")
+            .then(|| a.state.nested_action(&value))
+            .transpose()?;
+        a.state.edit_nested(|l| {
+            let entry = usize::try_from(i)
+                .ok()
+                .and_then(|i| l.get_mut(i))
+                .context("no such entry")?;
+            let text = value.trim();
+            match field.as_str() {
+                "ms" => {
+                    let ms: i64 = text
+                        .parse()
+                        .context("the wait must be a whole number of milliseconds")?;
+                    state::set_field(entry, "delay_ms", Some(toml::Value::Integer(ms)))
+                }
+                "args" => {
+                    let args = state::parse_args(text)?;
+                    let args = (!args.is_empty()).then_some(toml::Value::Table(args));
+                    state::set_field(entry, "args", args)
+                }
+                "label" => {
+                    let label = (!text.is_empty()).then(|| toml::Value::String(text.to_owned()));
+                    state::set_field(entry, "label", label)
+                }
+                _ => {
+                    // Another action; the label stays.
+                    let label = entry.get("label").cloned();
+                    *entry = new_action.context("pick an action in the library first")?;
+                    state::set_field(entry, "label", label)
+                }
+            }
+        })
+    });
     {
         let w = w.clone();
         ui.on_import_icon(move || {
@@ -444,6 +515,9 @@ fn refresh(ui: &Editor, app: &Shared) {
             _ => Vec::new(),
         };
         ui.set_params(ModelRc::new(VecModel::from(params)));
+        let (kind, nested) = nested_data(s);
+        ui.set_nested_kind(kind.into());
+        ui.set_nested(ModelRc::new(VecModel::from(nested)));
         if s.wants_audio_apps() {
             ask_audio_apps(ui, &a);
         }
@@ -686,6 +760,41 @@ fn learn(ui: &Editor, app: &Shared) {
             eprintln!("luneodeck-editor: learn mode off: {e:#}");
         }
     });
+}
+
+/// Kind ("multi", "toggle" or "") and entries of the selected key's list.
+fn nested_data(s: &State) -> (&'static str, Vec<NestedData>) {
+    let Some((_, list)) = s.nested() else {
+        return ("", Vec::new());
+    };
+    let kind = match s.selected_binding().map(|b| b.action.as_str()) {
+        Some(luneodeck_core::compound::TOGGLE_ACTION) => "toggle",
+        _ => "multi",
+    };
+    let items = list
+        .iter()
+        .map(|e| {
+            let text = |k: &str| e.get(k).and_then(toml::Value::as_str).unwrap_or_default();
+            if let Some(ms) = e.get("delay_ms").and_then(toml::Value::as_integer) {
+                return NestedData {
+                    title: format!("Wait {ms} ms").into(),
+                    wait: true,
+                    ms: ms.to_string().into(),
+                    ..NestedData::default()
+                };
+            }
+            let item = s.item(text("action"));
+            NestedData {
+                title: item.map_or(text("action"), |i| i.label.as_str()).into(),
+                wait: false,
+                ms: SharedString::new(),
+                args: state::args_text(e).into(),
+                label: text("label").into(),
+                has_params: item.is_some_and(|i| !i.params.is_empty()),
+            }
+        })
+        .collect();
+    (kind, items)
 }
 
 /// Fetches the apps playing audio on a helper thread (at most every few

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use luneodeck_core::apps::{self, App};
 use luneodeck_core::catalog::Catalog;
+use luneodeck_core::compound::TOGGLE_ACTION;
 use luneodeck_core::config::{self, Binding, Loaded, Page, Profile};
 use luneodeck_core::edit::{self, EditError, Kind, Location, SlotRef};
 use luneodeck_core::library::{self, Item, Param, ParamKind, Slot};
@@ -586,6 +587,52 @@ impl State {
         out
     }
 
+    /// The nested list of the selected multi or toggle key: parameter
+    /// name and entries.
+    pub fn nested(&self) -> Option<(String, Vec<toml::Value>)> {
+        let b = self.selected_binding()?;
+        let p = self
+            .item(&b.action)?
+            .params
+            .iter()
+            .find(|p| p.kind == ParamKind::List)?;
+        let list = b
+            .args
+            .get(&p.name)
+            .and_then(toml::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Some((p.name.clone(), list))
+    }
+
+    /// Changes the nested list of the selected multi or toggle key.
+    pub fn edit_nested(
+        &mut self,
+        f: impl FnOnce(&mut Vec<toml::Value>) -> Result<()>,
+    ) -> Result<()> {
+        let (name, mut list) = self.nested().context("the slot has no list")?;
+        f(&mut list)?;
+        let slot = self.slot_ref().context("select a key first")?;
+        let b = self.selected_binding().context("the slot is empty")?;
+        let mut json = binding_json(
+            b,
+            self.item(&b.action),
+            b.label.as_deref().unwrap_or(""),
+            &[],
+        )?;
+        json["args"][name.as_str()] = serde_json::to_value(&list)?;
+        self.change(|src| edit::set(src, &slot, Some(&json)))
+    }
+
+    /// A nested entry running action `id` (required parameters filled in
+    /// like for a new key).
+    pub fn nested_action(&self, id: &str) -> Result<toml::Value> {
+        anyhow::ensure!(!id.is_empty(), "pick an action in the library first");
+        let (json, folder) = self.new_binding(id)?;
+        anyhow::ensure!(folder.is_none(), "a folder cannot be nested");
+        Ok(serde_json::from_value(json)?)
+    }
+
     /// Whether the selected slot has a parameter listing audio apps.
     pub fn wants_audio_apps(&self) -> bool {
         self.selected_binding()
@@ -753,6 +800,19 @@ impl State {
                 .iter()
                 .filter(|p| p.default.is_none() && !p.optional)
             {
+                if p.kind == ParamKind::List {
+                    // Valid placeholders, filled in with the list editor.
+                    let list = if id == TOGGLE_ACTION {
+                        serde_json::json!([
+                            { "action": "media.play_pause" },
+                            { "action": "media.play_pause" },
+                        ])
+                    } else {
+                        serde_json::json!([{ "delay_ms": 0 }])
+                    };
+                    args.insert(p.name.clone(), list);
+                    continue;
+                }
                 if p.kind == ParamKind::Folder {
                     let name = self.free_folder();
                     args.insert(p.name.clone(), serde_json::Value::String(name.clone()));
@@ -900,6 +960,81 @@ pub fn binding_json(
         out["icon"] = icon.as_str().into();
     }
     Ok(out)
+}
+
+/// Sets (or with `None` removes) a field of a nested entry.
+pub fn set_field(entry: &mut toml::Value, key: &str, value: Option<toml::Value>) -> Result<()> {
+    let t = entry.as_table_mut().context("entry is not a table")?;
+    match value {
+        Some(v) => {
+            t.insert(key.to_owned(), v);
+        }
+        None => {
+            t.remove(key);
+        }
+    }
+    Ok(())
+}
+
+/// The arguments of a nested entry as inline TOML without braces
+/// (`n = 3, to = "next"`); empty without arguments.
+pub fn args_text(entry: &toml::Value) -> String {
+    entry
+        .get("args")
+        .and_then(toml::Value::as_table)
+        .map(pairs_text)
+        .unwrap_or_default()
+}
+
+/// `a = 1, b = "x"`.
+fn pairs_text(t: &toml::Table) -> String {
+    t.iter()
+        .map(|(k, v)| format!("{} = {}", key_text(k), value_text(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn key_text(k: &str) -> String {
+    let bare = !k.is_empty()
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare { k.to_owned() } else { json_string(k) }
+}
+
+/// TOML basic strings take the same escapes as JSON strings.
+fn json_string(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
+}
+
+/// A TOML value as written inline (`3`, `"next"`, `[1, 2]`, `{ a = 1 }`).
+fn value_text(v: &toml::Value) -> String {
+    match v {
+        toml::Value::String(s) => json_string(s),
+        toml::Value::Integer(i) => i.to_string(),
+        toml::Value::Float(f) if f.fract() == 0.0 && f.is_finite() => format!("{f:.1}"),
+        toml::Value::Float(f) => f.to_string(),
+        toml::Value::Boolean(b) => b.to_string(),
+        toml::Value::Datetime(d) => d.to_string(),
+        toml::Value::Array(a) => {
+            format!(
+                "[{}]",
+                a.iter().map(value_text).collect::<Vec<_>>().join(", ")
+            )
+        }
+        toml::Value::Table(t) => format!("{{ {} }}", pairs_text(t)),
+    }
+}
+
+/// Parses `n = 3, to = "next"` (inline TOML without braces).
+pub fn parse_args(text: &str) -> Result<toml::Table> {
+    // The parser's own message spans lines and quotes the wrapper.
+    let doc: toml::Table = toml::from_str(&format!("args = {{ {} }}", text.trim()))
+        .map_err(|_| anyhow::anyhow!("arguments must look like: n = 3, to = \"next\""))?;
+    Ok(doc
+        .get("args")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default())
 }
 
 /// A parameter's current value as text (empty when unset).
@@ -1182,6 +1317,69 @@ mod tests {
         s.undo().unwrap();
         assert!(!s.current().unwrap().folders.contains_key("folder-2"));
         assert!(s.current().unwrap().folders.contains_key("folder"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nested_lists() {
+        use luneodeck_core::compound::MULTI_ACTION;
+        let dir = std::env::temp_dir().join(format!("ld-editor-n-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        s.selected = Some((Kind::Key, 5));
+        s.assign(MULTI_ACTION).unwrap();
+        let (name, list) = s.nested().unwrap();
+        assert_eq!((name.as_str(), list.len()), ("steps", 1));
+        let step = s.nested_action("window.workspace").unwrap();
+        s.edit_nested(|l| {
+            l.push(step);
+            Ok(())
+        })
+        .unwrap();
+        s.edit_nested(|l| {
+            set_field(
+                &mut l[1],
+                "args",
+                Some(toml::Value::Table(parse_args("n = 3")?)),
+            )?;
+            l.swap(0, 1);
+            Ok(())
+        })
+        .unwrap();
+        let (_, list) = s.nested().unwrap();
+        assert_eq!(list[0]["action"].as_str(), Some("window.workspace"));
+        assert_eq!(args_text(&list[0]), "n = 3");
+        assert_eq!(list[1]["delay_ms"].as_integer(), Some(0));
+        // Invalid lists are refused and change nothing.
+        assert!(
+            s.edit_nested(|l| {
+                l[1] = toml::Value::Table(parse_args("delay_ms = 99999")?);
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(s.nested_action("structure.folder").is_err());
+
+        s.selected = Some((Kind::Key, 6));
+        s.assign(TOGGLE_ACTION).unwrap();
+        assert_eq!(s.nested().unwrap().1.len(), 2);
+        assert!(
+            s.edit_nested(|l| {
+                l.pop();
+                Ok(())
+            })
+            .is_err(),
+            "a toggle needs two states"
+        );
+        assert!(parse_args("n = ").is_err());
+        let round =
+            parse_args(r#"to = "a \"b\"", n = 2, x = 1.5, l = [1, 2], t = { k = true }"#).unwrap();
+        let text = args_text(&toml::Value::Table(toml::Table::from_iter([(
+            "args".to_owned(),
+            toml::Value::Table(round.clone()),
+        )])));
+        assert_eq!(parse_args(&text).unwrap(), round, "{text}");
+        assert_eq!(parse_args("").unwrap().len(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

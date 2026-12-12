@@ -12,6 +12,16 @@ export struct IconData {
     from: string,        // "", "user" or the library id
 }
 
+// One step of a multi key or state of a toggle key.
+export struct NestedData {
+    title: string,
+    wait: bool,          // a delay step
+    ms: string,
+    args: string,        // inline TOML: n = 3, to = "next"
+    label: string,
+    has-params: bool,
+}
+
 export struct SlotData {
     index: int,          // 1-based
     dial: bool,
@@ -179,6 +189,8 @@ export component Editor inherits Window {
     in property <image> icon-image;      // icon the selected slot shows
     in property <string> icon-name;
     in property <bool> icon-own;         // set on the slot, not the action's
+    in property <string> nested-kind;    // "", "multi" or "toggle"
+    in property <[NestedData]> nested;
 
     // Icon picker.
     in-out property <bool> icons-open;
@@ -222,6 +234,10 @@ export component Editor inherits Window {
     callback save-profile(string, string, string); // name, class, title
     callback create-profile(string, bool);         // name, copy of this one
     callback delete-profile();
+    callback nested-add(string);              // "action" (the picked one) or "wait"
+    callback nested-remove(int);
+    callback nested-move(int, int);
+    callback nested-set(int, string, string); // entry, field (ms, args, label, action), value
     callback search-icons(string);
     callback pick-icon(int);
     callback default-icon();
@@ -637,6 +653,85 @@ export component Editor inherits Window {
                                 text: "Reset";
                                 enabled: root.icon-own;
                                 clicked => { root.default-icon(); }
+                            }
+                        }
+                        if root.nested-kind != "": VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: root.nested-kind == "multi" ? "Steps (run in order)" : "States (alternate on each press)";
+                                color: #aaaaaa;
+                            }
+                            for n[i] in root.nested: Rectangle {
+                                background: #1b1b1b;
+                                border-radius: 4px;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: (i + 1) + ". " + n.title;
+                                            color: #dddddd;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if root.nested-kind == "multi": Button {
+                                            text: "↑";
+                                            enabled: i > 0;
+                                            clicked => { root.nested-move(i, -1); }
+                                        }
+                                        if root.nested-kind == "multi": Button {
+                                            text: "↓";
+                                            enabled: i < root.nested.length - 1;
+                                            clicked => { root.nested-move(i, 1); }
+                                        }
+                                        if root.nested-kind == "multi": Button {
+                                            text: "✕";
+                                            enabled: root.nested.length > 1;
+                                            clicked => { root.nested-remove(i); }
+                                        }
+                                        if root.nested-kind == "toggle": Button {
+                                            text: "Use picked";
+                                            enabled: root.picked != "";
+                                            clicked => { root.nested-set(i, "action", root.picked); }
+                                        }
+                                    }
+                                    if n.wait: LineEdit {
+                                        text: n.ms;
+                                        placeholder-text: "milliseconds (0–10000)";
+                                        input-type: number;
+                                        accepted(t) => { root.nested-set(i, "ms", t); }
+                                    }
+                                    if !n.wait && n.has-params: LineEdit {
+                                        text: n.args;
+                                        placeholder-text: "arguments, e.g. n = 3";
+                                        accepted(t) => { root.nested-set(i, "args", t); }
+                                    }
+                                    if root.nested-kind == "toggle": LineEdit {
+                                        text: n.label;
+                                        placeholder-text: "label shown before this press";
+                                        accepted(t) => { root.nested-set(i, "label", t); }
+                                    }
+                                }
+                            }
+                            if root.nested-kind == "multi": HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: "+ Picked action";
+                                    enabled: root.picked != "";
+                                    clicked => { root.nested-add("action"); }
+                                }
+                                Button {
+                                    text: "+ Wait";
+                                    clicked => { root.nested-add("wait"); }
+                                }
+                            }
+                            Text {
+                                text: "Pick an action in the library on the left. Enter saves a field.";
+                                color: #6f6f6f;
+                                font-size: 11px;
+                                wrap: word-wrap;
                             }
                         }
                         for p[i] in root.params: VerticalLayout {
