@@ -5,7 +5,7 @@ members = ["crates/luneodeck-core", "crates/luneodeckd", "crates/luneodeck-cli",
 exclude = ["tools/vclick"]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.2.0"
 edition = "2024"
 
 [workspace.dependencies]
