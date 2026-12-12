@@ -97,16 +97,7 @@ pub fn page_add(src: &str) -> Result<String, EditError> {
 /// Adds an empty folder `name` (letters, digits, `-` and `_`); its keys
 /// are set like those of a page.
 pub fn folder_add(src: &str, name: &str) -> Result<String, EditError> {
-    let valid = !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !valid {
-        return Err(invalid(format!(
-            "invalid folder name {name:?} (use letters, digits, - and _)"
-        )));
-    }
+    check_folder_name(name)?;
     let mut doc = parse(src)?;
     let folders = doc.entry("folders").or_insert_with(|| {
         let mut t = Table::new();
@@ -123,6 +114,155 @@ pub fn folder_add(src: &str, name: &str) -> Result<String, EditError> {
     folder.insert("keys", toml_edit::value(Array::new()));
     folders.insert(name, Item::Table(folder));
     finish(doc)
+}
+
+/// Renames folder `from` to `to`; keys that open it follow, also inside
+/// compound actions.
+pub fn folder_rename(src: &str, from: &str, to: &str) -> Result<String, EditError> {
+    check_folder_name(to)?;
+    let mut doc = parse(src)?;
+    let folders = folders(&mut doc)?;
+    if from == to {
+        return finish(doc);
+    }
+    if folders.contains_key(to) {
+        return Err(invalid(format!("folder {to:?} already exists")));
+    }
+    // The table keeps its position, so the file order stays.
+    let item = folders
+        .remove(from)
+        .ok_or_else(|| invalid(format!("unknown folder {from:?}")))?;
+    folders.insert(to, item);
+    for_each_slot(&mut doc, &mut |v| {
+        relink(v, from, Some(to));
+        false
+    });
+    finish(doc)
+}
+
+/// Removes folder `name`; keys that open it are emptied.
+pub fn folder_remove(src: &str, name: &str) -> Result<String, EditError> {
+    let mut doc = parse(src)?;
+    let folders = folders(&mut doc)?;
+    if folders.remove(name).is_none() {
+        return Err(invalid(format!("unknown folder {name:?}")));
+    }
+    if folders.is_empty() {
+        doc.remove("folders");
+    }
+    for_each_slot(&mut doc, &mut |v| relink(v, name, None));
+    trim_all(&mut doc);
+    finish(doc)
+}
+
+fn check_folder_name(name: &str) -> Result<(), EditError> {
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "invalid folder name {name:?} (use letters, digits, - and _)"
+        )))
+    }
+}
+
+fn folders(doc: &mut DocumentMut) -> Result<&mut Table, EditError> {
+    doc.get_mut("folders")
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| invalid("profile has no folders"))
+}
+
+/// Calls `f` on every top-level slot value of all pages and folders; a slot
+/// for which it returns true is emptied.
+fn for_each_slot(doc: &mut DocumentMut, f: &mut dyn FnMut(&mut Value) -> bool) {
+    let mut visit = |t: &mut Table| {
+        for name in ["keys", "dials"] {
+            if let Some(arr) = t.get_mut(name).and_then(Item::as_array_mut) {
+                for v in arr.iter_mut() {
+                    if f(v) {
+                        let decor = v.decor().clone();
+                        *v = Value::InlineTable(InlineTable::new());
+                        *v.decor_mut() = decor;
+                    }
+                }
+            }
+        }
+    };
+    if let Some(pages) = doc.get_mut("pages").and_then(Item::as_array_of_tables_mut) {
+        pages.iter_mut().for_each(&mut visit);
+    }
+    if let Some(folders) = doc.get_mut("folders").and_then(Item::as_table_mut) {
+        for (_, item) in folders.iter_mut() {
+            if let Some(t) = item.as_table_mut() {
+                visit(t);
+            }
+        }
+    }
+}
+
+/// Points folder actions on `from` inside `v` to `to`. Without `to`,
+/// returns whether `v` itself opens `from` (nested ones are left alone:
+/// the parse in `finish` refuses what stays broken).
+fn relink(v: &mut Value, from: &str, to: Option<&str>) -> bool {
+    match v {
+        Value::InlineTable(t) => {
+            let opens = t.get("action").and_then(Value::as_str) == Some(config::FOLDER_ACTION)
+                && t.get("args")
+                    .and_then(Value::as_inline_table)
+                    .and_then(|a| a.get("folder"))
+                    .and_then(Value::as_str)
+                    == Some(from);
+            if opens {
+                let Some(to) = to else { return true };
+                if let Some(Value::InlineTable(args)) = t.get_mut("args") {
+                    let decor = args.get("folder").map(|f| f.decor().clone());
+                    let mut name = Value::from(to);
+                    if let Some(d) = decor {
+                        *name.decor_mut() = d;
+                    }
+                    args.insert("folder", name);
+                }
+            }
+            for (_, x) in t.iter_mut() {
+                relink(x, from, to);
+            }
+            false
+        }
+        Value::Array(a) => {
+            for x in a.iter_mut() {
+                relink(x, from, to);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Drops trailing empty slots everywhere.
+fn trim_all(doc: &mut DocumentMut) {
+    let trim = |t: &mut Table| {
+        for name in ["keys", "dials"] {
+            if let Some(arr) = t.get_mut(name).and_then(Item::as_array_mut) {
+                while !arr.is_empty() && arr.get(arr.len() - 1).is_some_and(is_empty) {
+                    arr.remove(arr.len() - 1);
+                }
+            }
+        }
+    };
+    if let Some(pages) = doc.get_mut("pages").and_then(Item::as_array_of_tables_mut) {
+        pages.iter_mut().for_each(trim);
+    }
+    if let Some(folders) = doc.get_mut("folders").and_then(Item::as_table_mut) {
+        for (_, item) in folders.iter_mut() {
+            if let Some(t) = item.as_table_mut() {
+                trim(t);
+            }
+        }
+    }
 }
 
 /// Removes page `n` (1-based); the last remaining page stays.
@@ -645,6 +785,62 @@ keys = [{ action = "capture.qr" }]
         assert!(folder_add(&out, "tools").is_err());
         assert!(folder_add(src, "two words").is_err());
         assert!(folder_add(src, "").is_err());
+    }
+
+    #[test]
+    fn folder_rename_follows_links_and_keeps_order() {
+        let src = r#"name = "T"
+
+[[pages]]
+keys = [
+  { action = "structure.folder", args = { folder = "media" }, label = "M" },
+  { action = "system.lock" },
+]
+
+[folders.media]
+keys = [{ action = "structure.folder", args = { folder = "media" } }]
+
+[folders.tools]
+keys = [{ action = "capture.qr" }]
+"#;
+        let out = folder_rename(src, "media", "music").unwrap();
+        let p = Profile::parse(&out, Path::new("p")).unwrap();
+        assert!(p.folders.contains_key("music") && !p.folders.contains_key("media"));
+        assert!(
+            out.contains(
+                r#"{ action = "structure.folder", args = { folder = "music" }, label = "M" },"#
+            ),
+            "{out}"
+        );
+        assert!(
+            out.find("[folders.music]") < out.find("[folders.tools]"),
+            "{out}"
+        );
+        assert!(folder_rename(src, "media", "tools").is_err());
+        assert!(folder_rename(src, "nope", "x").is_err());
+        assert!(folder_rename(src, "media", "bad name").is_err());
+        assert_eq!(folder_rename(src, "media", "media").unwrap(), src);
+    }
+
+    #[test]
+    fn folder_remove_empties_links() {
+        let src = r#"name = "T"
+
+[[pages]]
+keys = [{ action = "system.lock" }, { action = "structure.folder", args = { folder = "tools" } }]
+
+[folders.tools]
+keys = [{ action = "capture.qr" }]
+"#;
+        let out = folder_remove(src, "tools").unwrap();
+        let p = Profile::parse(&out, Path::new("p")).unwrap();
+        assert!(p.folders.is_empty());
+        assert!(
+            out.contains(r#"keys = [{ action = "system.lock" }]"#),
+            "{out}"
+        );
+        assert!(!out.contains("folders"), "{out}");
+        assert!(folder_remove(src, "nope").is_err());
     }
 
     #[test]

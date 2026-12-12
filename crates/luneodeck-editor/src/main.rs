@@ -192,6 +192,8 @@ fn wire(ui: &Editor, app: &Shared) {
         a.state.close_folder();
         Ok(())
     });
+    on!(on_rename_folder, |a, name| a.state.rename_folder(&name));
+    on!(on_remove_folder, |a| a.state.remove_folder());
     on!(on_step, |a, dx, dy| {
         a.state.step(dx, dy);
         Ok(())
@@ -438,6 +440,9 @@ fn refresh(ui: &Editor, app: &Shared) {
         ui.set_page(page);
         ui.set_location(location.into());
         ui.set_in_folder(matches!(s.at, Location::Folder(_)));
+        if let Location::Folder(f) = &s.at {
+            ui.set_folder_name(f.as_str().into());
+        }
         ui.set_can_undo(s.can_undo());
         ui.set_can_redo(s.can_redo());
         ui.set_profile_name(p.map(|p| p.name.clone()).unwrap_or_default().into());

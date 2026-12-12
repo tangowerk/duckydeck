@@ -166,6 +166,7 @@ export component Editor inherits Window {
     in property <int> page;            // 1-based, 0 inside a folder
     in property <string> location;     // "Page 2" or "Folder media"
     in property <bool> in-folder;
+    in-out property <string> folder-name; // shown folder, editable
     in property <bool> can-undo;
     in property <bool> can-redo;
 
@@ -221,6 +222,8 @@ export component Editor inherits Window {
     callback move-page(int);
     callback open-folder();
     callback close-folder();
+    callback rename-folder(string);
+    callback remove-folder();
     callback save(string, [ParamData]);
     callback clear-slot();
     callback set-param(int, string);
@@ -397,12 +400,30 @@ export component Editor inherits Window {
                     height: 30px;
                     if root.in-folder: Button {
                         text: "← Back";
-                        clicked => { root.close-folder(); }
+                        clicked => { root.close-folder(); keys-scope.focus(); }
                     }
-                    Text {
+                    if !root.in-folder: Text {
                         text: root.location;
                         color: #bbbbbb;
                         vertical-alignment: center;
+                    }
+                    if root.in-folder: Text {
+                        text: "Folder";
+                        color: #bbbbbb;
+                        vertical-alignment: center;
+                    }
+                    if root.in-folder: LineEdit {
+                        width: 180px;
+                        text <=> root.folder-name;
+                        accepted => { root.rename-folder(root.folder-name); keys-scope.focus(); }
+                    }
+                    if root.in-folder: Button {
+                        text: "Rename";
+                        clicked => { root.rename-folder(root.folder-name); keys-scope.focus(); }
+                    }
+                    if root.in-folder: Button {
+                        text: "Delete folder";
+                        clicked => { root.remove-folder(); keys-scope.focus(); }
                     }
                     if !root.in-folder: Button {
                         text: "◀";

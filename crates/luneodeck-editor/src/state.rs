@@ -431,6 +431,32 @@ impl State {
             .flatten()
     }
 
+    /// Renames the shown folder; keys that open it follow.
+    pub fn rename_folder(&mut self, name: &str) -> Result<()> {
+        let Location::Folder(from) = self.at.clone() else {
+            anyhow::bail!("open a folder first");
+        };
+        let to = name.trim().to_owned();
+        if to == from {
+            return Ok(());
+        }
+        self.change(|src| edit::folder_rename(src, &from, &to))?;
+        self.at = Location::Folder(to);
+        Ok(())
+    }
+
+    /// Deletes the shown folder and empties the keys that open it; back to
+    /// the first page.
+    pub fn remove_folder(&mut self) -> Result<()> {
+        let Location::Folder(name) = self.at.clone() else {
+            anyhow::bail!("open a folder first");
+        };
+        self.change(|src| edit::folder_remove(src, &name))?;
+        self.at = Location::Page(1);
+        self.selected = None;
+        Ok(())
+    }
+
     /// Back from a folder to the first page.
     pub fn close_folder(&mut self) {
         if matches!(self.at, Location::Folder(_)) {
@@ -1317,6 +1343,19 @@ mod tests {
         s.undo().unwrap();
         assert!(!s.current().unwrap().folders.contains_key("folder-2"));
         assert!(s.current().unwrap().folders.contains_key("folder"));
+        s.open_folder("folder").unwrap();
+        s.rename_folder("tools").unwrap();
+        assert_eq!(s.at, Location::Folder("tools".into()));
+        s.close_folder();
+        let b = s.binding(Kind::Key, 5).unwrap();
+        assert_eq!(State::folder_of(b), Some("tools"));
+        s.open_folder("tools").unwrap();
+        s.remove_folder().unwrap();
+        assert_eq!(s.at, Location::Page(1));
+        assert!(s.binding(Kind::Key, 5).is_none());
+        assert!(!s.current().unwrap().folders.contains_key("tools"));
+        s.undo().unwrap();
+        assert!(s.current().unwrap().folders.contains_key("tools"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
