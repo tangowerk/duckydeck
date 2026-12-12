@@ -6,7 +6,7 @@ pkgdesc='Elgato Stream Deck daemon for Linux desktops'
 arch=('x86_64')
 url='https://github.com/tangowerk/luneodeck'
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'systemd-libs' 'fontconfig' 'libnotify')
+depends=('gcc-libs' 'glibc' 'systemd-libs' 'fontconfig' 'libnotify' 'libxkbcommon')
 # Audio speaks the PulseAudio protocol itself: pipewire-pulse (or PulseAudio) must run.
 optdepends=('pipewire-pulse: volume, microphone and app volume'
             'hyprland: window and workspace actions'
@@ -41,7 +41,7 @@ build() {
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   # Keep the builder's home and build directory out of the binaries.
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home/user --remap-path-prefix=$srcdir=/build"
-  cargo build --frozen --release -p luneodeckd -p luneodeck-cli
+  cargo build --frozen --release -p luneodeckd -p luneodeck-cli -p luneodeck-editor
 }
 
 check() {
@@ -52,7 +52,8 @@ check() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 target/release/luneodeckd target/release/luneodeck -t "$pkgdir/usr/bin/"
+  install -Dm755 target/release/luneodeckd target/release/luneodeck target/release/luneodeck-editor \
+    -t "$pkgdir/usr/bin/"
   install -Dm644 packaging/70-luneodeck.rules -t "$pkgdir/usr/lib/udev/rules.d/"
   install -Dm644 packaging/luneodeck.service -t "$pkgdir/usr/lib/systemd/user/"
   # Enabled for every user; starts with the next graphical session.

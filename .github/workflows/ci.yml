@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # hidapi (via elgato-streamdeck) and udev link against libudev.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config libfontconfig-dev libxkbcommon-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

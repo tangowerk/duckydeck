@@ -1,0 +1,369 @@
+// luneodeck editor: action library (left), deck (middle), inspector (right).
+// All data and changes come from Rust (`src/main.rs`); this file only lays
+// them out and reports clicks and edits back.
+
+import { Button, ComboBox, LineEdit, ListView, ScrollView, AboutSlint } from "std-widgets.slint";
+
+export struct SlotData {
+    index: int,          // 1-based
+    dial: bool,
+    label: string,       // shown when there is no preview image
+    action: string,
+    image: image,
+    has-image: bool,
+    empty: bool,
+}
+
+export struct Row {
+    id: string,
+    label: string,
+    header: bool,
+    available: bool,
+}
+
+export struct ParamData {
+    name: string,
+    value: string,
+    hint: string,
+    choices: [string],
+}
+
+component Tile inherits Rectangle {
+    in property <SlotData> data;
+    in property <bool> selected;
+    in property <color> accent;
+    callback clicked();
+    border-radius: 6px;
+    background: data.empty ? #1a1a1a : #000000;
+    border-width: selected ? 3px : 1px;
+    border-color: selected ? accent : #333333;
+    clip: true;
+    if data.has-image: Image {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: data.image;
+        image-fit: contain;
+    }
+    if !data.has-image && !data.empty: Text {
+        text: data.label;
+        color: #cccccc;
+        font-size: 11px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width - 8px;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component PageButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    width: 34px;
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: #444444;
+    background: active ? #3a3a3a : (touch.has-hover ? #262626 : transparent);
+    Text {
+        text: root.text;
+        color: #dddddd;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Editor inherits Window {
+    title: "luneodeck editor";
+    preferred-width: 1280px;
+    preferred-height: 760px;
+    background: #121212;
+    default-font-size: 13px;
+
+    // Library.
+    in property <[Row]> rows;
+    in-out property <string> query;
+    in-out property <string> picked;   // library cursor (action id)
+
+    // Profile and page.
+    in property <[string]> profile-names;
+    in property <int> profile-index;
+    in property <int> pages;
+    in property <int> page;            // 1-based, 0 inside a folder
+    in property <string> location;     // "Page 2" or "Folder media"
+
+    // Deck layout.
+    in property <int> columns;
+    in property <[SlotData]> keys;
+    in property <[SlotData]> dials;
+    in property <bool> strip;
+
+    // Selection and inspector.
+    in property <bool> has-selection;
+    in property <bool> selected-dial;
+    in property <int> selected-index;
+    in property <string> slot-title;   // "Key 3"
+    in property <string> action-label;
+    in property <string> action-id;
+    in-out property <string> label-text;
+    in property <string> label-hint;
+    in-out property <[ParamData]> params;
+
+    in property <string> message;
+    in property <bool> message-error;
+    in property <color> accent: #e8a33d;
+
+    callback search(string);
+    callback pick(string);
+    callback assign(string);
+    callback select-slot(bool, int);
+    callback choose-profile(int);
+    callback choose-page(int);
+    callback add-page();
+    callback save(string, [ParamData]);
+    callback clear-slot();
+    callback set-param(int, string);
+
+    property <length> key-size: 84px;
+    property <length> gap: 10px;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 20px;
+
+        // ── Library ────────────────────────────────────────────────
+        VerticalLayout {
+            width: 260px;
+            spacing: 8px;
+            Text {
+                text: "ACTIONS";
+                color: #999999;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            LineEdit {
+                placeholder-text: "Search actions";
+                text <=> root.query;
+                edited(t) => { root.search(t); }
+                accepted(t) => {
+                    if root.picked != "" { root.assign(root.picked); }
+                }
+            }
+            ListView {
+                for row in root.rows: Rectangle {
+                    height: row.header ? 30px : 28px;
+                    background: !row.header && row.id == root.picked ? #2e2e2e
+                        : (area.has-hover && !row.header ? #1f1f1f : transparent);
+                    border-radius: 4px;
+                    Text {
+                        x: row.header ? 0px : 10px;
+                        text: row.label;
+                        color: row.header ? #8a8a8a : (row.available ? #e0e0e0 : #6a6a6a);
+                        font-size: row.header ? 12px : 13px;
+                        font-weight: row.header ? 600 : 400;
+                        vertical-alignment: center;
+                    }
+                    area := TouchArea {
+                        enabled: !row.header;
+                        clicked => { root.pick(row.id); }
+                        double-clicked => { root.assign(row.id); }
+                    }
+                }
+            }
+            Button {
+                text: root.has-selection ? "Put on " + root.slot-title : "Select a key or dial";
+                enabled: root.has-selection && root.picked != "";
+                clicked => { root.assign(root.picked); }
+            }
+        }
+
+        // ── Deck ───────────────────────────────────────────────────
+        VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                ComboBox {
+                    width: 220px;
+                    model: root.profile-names;
+                    current-index: root.profile-index;
+                    selected => { root.choose-profile(self.current-index); }
+                }
+                for i in root.pages: PageButton {
+                    text: i + 1;
+                    active: root.page == i + 1;
+                    clicked => { root.choose-page(i + 1); }
+                }
+                Button {
+                    text: "+ Page";
+                    clicked => { root.add-page(); }
+                }
+            }
+            Text {
+                text: root.location;
+                color: #bbbbbb;
+            }
+            HorizontalLayout {
+                alignment: center;
+                deck := Rectangle {
+                    property <int> rows: root.columns > 0 ? Math.ceil(root.keys.length / root.columns) : 0;
+                    property <length> grid-w: root.columns * (root.key-size + root.gap) - root.gap;
+                    property <length> grid-h: rows * (root.key-size + root.gap) - root.gap;
+                    property <length> dial-area: root.dials.length > 0 ? (root.strip ? 170px : 80px) : 0px;
+                    width: max(grid-w, root.dials.length * 160px) + 48px;
+                    height: grid-h + dial-area + 48px;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: #3a3a3a;
+                    background: #0a0a0a;
+
+                    for k in root.keys: Tile {
+                        x: (deck.width - deck.grid-w) / 2 + Math.mod(k.index - 1, root.columns) * (root.key-size + root.gap);
+                        y: 24px + floor((k.index - 1) / root.columns) * (root.key-size + root.gap);
+                        width: root.key-size;
+                        height: root.key-size;
+                        data: k;
+                        accent: root.accent;
+                        selected: root.has-selection && !root.selected-dial && root.selected-index == k.index;
+                        clicked => { root.select-slot(false, k.index); }
+                    }
+                    for d in root.dials: Rectangle {
+                        property <length> seg-w: 150px;
+                        property <length> seg-x: (deck.width - root.dials.length * (seg-w + root.gap) + root.gap) / 2
+                            + (d.index - 1) * (seg-w + root.gap);
+                        property <bool> sel: root.has-selection && root.selected-dial && root.selected-index == d.index;
+                        x: seg-x;
+                        y: 24px + deck.grid-h + 20px;
+                        width: seg-w;
+                        height: deck.dial-area - 20px;
+                        if root.strip: Rectangle {
+                            // Segments are 200 × 100 px.
+                            y: 0px;
+                            height: 75px;
+                            border-radius: 4px;
+                            background: #000000;
+                            border-width: sel ? 3px : 1px;
+                            border-color: sel ? root.accent : #2a2a2a;
+                            clip: true;
+                            if d.has-image: Image {
+                                width: parent.width - 4px;
+                                height: parent.height - 4px;
+                                source: d.image;
+                                image-fit: contain;
+                            }
+                            if !d.has-image && !d.empty: Text {
+                                text: d.label;
+                                color: #cccccc;
+                                font-size: 11px;
+                            }
+                        }
+                        Rectangle {
+                            y: root.strip ? 87px : 0px;
+                            x: (parent.width - 52px) / 2;
+                            width: 52px;
+                            height: 52px;
+                            border-radius: 26px;
+                            background: #262626;
+                            border-width: sel ? 3px : 1px;
+                            border-color: sel ? root.accent : #555555;
+                        }
+                        TouchArea {
+                            clicked => { root.select-slot(true, d.index); }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Click a key or dial to select it · double-click an action to put it there";
+                color: #777777;
+                horizontal-alignment: center;
+            }
+            Rectangle { vertical-stretch: 1; }
+            Text {
+                text: root.message;
+                color: root.message-error ? #e06c6c : #8fbf7f;
+                wrap: word-wrap;
+            }
+        }
+
+        // ── Inspector ──────────────────────────────────────────────
+        VerticalLayout {
+            width: 300px;
+            spacing: 8px;
+            Text {
+                text: root.has-selection ? "SLOT · " + root.slot-title : "SLOT";
+                color: #999999;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            if !root.has-selection: Text {
+                text: "Nothing selected.";
+                color: #777777;
+            }
+            if root.has-selection && root.action-id == "": Text {
+                text: "Empty. Double-click an action to put it here.";
+                color: #777777;
+                wrap: word-wrap;
+            }
+            if root.has-selection && root.action-id != "": VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.action-label;
+                    color: #eeeeee;
+                    font-size: 16px;
+                }
+                Text {
+                    text: root.action-id;
+                    color: #888888;
+                    font-size: 11px;
+                }
+                Text { text: "Label"; color: #aaaaaa; }
+                LineEdit {
+                    text <=> root.label-text;
+                    placeholder-text: root.label-hint;
+                    accepted => { root.save(root.label-text, root.params); }
+                }
+                for p[i] in root.params: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: p.name; color: #aaaaaa; }
+                    if p.choices.length == 0: LineEdit {
+                        text: p.value;
+                        placeholder-text: p.hint;
+                        edited(t) => { root.set-param(i, t); }
+                        accepted => { root.save(root.label-text, root.params); }
+                    }
+                    if p.choices.length > 0: ComboBox {
+                        model: p.choices;
+                        current-value: p.value != "" ? p.value : p.hint;
+                        selected(v) => {
+                            root.set-param(i, v);
+                            root.save(root.label-text, root.params);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "Save";
+                        primary: true;
+                        clicked => { root.save(root.label-text, root.params); }
+                    }
+                    Button {
+                        text: "Clear slot";
+                        clicked => { root.clear-slot(); }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            AboutSlint {
+                height: 60px;
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "luneodeck-editor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+luneodeck-core.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+# GUI, under the Slint Royalty-free License 2.0 (attribution: AboutSlint in the window).
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+# Like the workspace lints, but `deny` instead of `forbid` for unsafe code:
+# Slint's generated code allows it locally. Own code still has none.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

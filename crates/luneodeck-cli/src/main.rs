@@ -472,18 +472,12 @@ impl std::fmt::Display for Usage {
 impl std::error::Error for Usage {}
 
 /// `luneodeck edit` without arguments opens the graphical editor.
+/// Starts the graphical editor detached; the terminal is free right away.
 async fn open_editor() -> Result<()> {
-    use luneodeck_core::command::{CommandRunner, CommandSpec, TokioRunner};
-
-    let out = TokioRunner
-        .run(&CommandSpec::new("luneodeck-editor"))
-        .await
+    std::process::Command::new("luneodeck-editor")
+        .stdin(std::process::Stdio::null())
+        .spawn()
         .context("the graphical editor (luneodeck-editor) is not installed")?;
-    anyhow::ensure!(
-        out.success(),
-        "luneodeck-editor failed: {}",
-        out.stderr.trim()
-    );
     Ok(())
 }
 

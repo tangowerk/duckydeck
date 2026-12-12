@@ -21,8 +21,8 @@ Runs on its own; with [luneo](https://github.com/tangowerk/luneo) it becomes par
 
 > luneodeck was called **duckydeck** and was built for Omarchy. It is now a standalone
 > Linux app; on the first start it copies `~/.config/duckydeck` to `~/.config/luneodeck`.
-> The graphical editor is being rebuilt; until then profiles are TOML files (reloaded on
-> save) and `luneodeck edit …` on the command line.
+> The graphical editor is being rebuilt (`luneodeck edit`): assigning actions, labels
+> and parameters works; drag and drop, folders, icons and profile management follow.
 
 ## Highlights
 
@@ -68,6 +68,10 @@ programs or system services are missing (see the optional dependencies) show a w
 ## Use
 
 - **Touch strip:** swipe left/right to change the page.
+- **Editor:** `luneodeck edit` opens the graphical editor. Click a key or dial (or press
+  it on the deck – the deck runs no actions while the editor is open), then double-click
+  an action to put it there; label and parameters are in the inspector on the right.
+  Changes are written to your profile right away and the deck follows.
 - **CLI:**
 
 ```
@@ -75,6 +79,7 @@ luneodeck status                 # device, profile, page, brightness
 luneodeck profile <name>         # switch profile
 luneodeck page <n>               # open page n
 luneodeck brightness <0-100>
+luneodeck edit                   # graphical editor
 luneodeck check                  # validate your config without restarting
 luneodeck export default > ~/.config/luneodeck/profiles/mine.toml
 luneodeck edit <profile> set 1 key 2 '{"action":"system.lock"}'
@@ -210,4 +215,5 @@ Package: [packaging/PKGBUILD](packaging/PKGBUILD).
 
 ## License
 
-MIT. Icons: [Tabler Icons](https://tabler.io/icons) (MIT).
+MIT. Icons: [Tabler Icons](https://tabler.io/icons) (MIT). The editor uses
+[Slint](https://slint.dev) under the Slint Royalty-free License 2.0.
