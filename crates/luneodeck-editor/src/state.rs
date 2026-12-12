@@ -25,6 +25,28 @@ pub struct State {
     pub selected: Option<(Kind, usize)>,
     /// Library search text.
     pub query: String,
+    /// Done changes, oldest first; `undone` of them at the end are undone.
+    history: Vec<Change>,
+    undone: usize,
+    /// Copied binding (Ctrl+C) or cut slot (Ctrl+X) for pasting.
+    pub clip: Option<Clip>,
+}
+
+/// One change to a profile file: its content before (`None`: there was no
+/// file, the built-in profile applied) and after.
+#[derive(Debug, Clone)]
+struct Change {
+    profile: String,
+    before: Option<String>,
+    after: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Clip {
+    /// A copy of a binding, as `edit::set` takes it.
+    Copy(serde_json::Value),
+    /// A cut slot: pasting moves (swaps) it.
+    Cut { profile: String, slot: SlotRef },
 }
 
 /// One line of the action library.
@@ -40,6 +62,10 @@ pub struct Row {
 impl State {
     pub fn open() -> Result<Self> {
         let dir = config::dir().context("neither XDG_CONFIG_HOME nor HOME is set")?;
+        Self::with_dir(dir)
+    }
+
+    pub fn with_dir(dir: PathBuf) -> Result<Self> {
         let loaded = Loaded::load(&dir)?;
         let catalog = Catalog::builtin()?;
         let scripts = script::dir()
@@ -56,6 +82,9 @@ impl State {
             at: Location::Page(1),
             selected: None,
             query: String::new(),
+            history: Vec::new(),
+            undone: 0,
+            clip: None,
         })
     }
 
@@ -176,10 +205,215 @@ impl State {
         })
     }
 
-    /// Writes a change to the shown profile and reloads.
+    fn file(&self, profile: &str) -> PathBuf {
+        self.dir.join("profiles").join(format!("{profile}.toml"))
+    }
+
+    /// Writes a change to the shown profile, records it for undo and
+    /// reloads.
     fn change(&mut self, f: impl FnOnce(&str) -> Result<String, EditError>) -> Result<()> {
+        let path = self.file(&self.profile);
+        let before = std::fs::read_to_string(&path).ok();
         edit::apply(&self.dir, &self.profile, &self.catalog, f)?;
+        let after = std::fs::read_to_string(&path)?;
+        if before.as_deref() != Some(after.as_str()) {
+            let done = self.history.len() - self.undone;
+            self.history.truncate(done);
+            self.undone = 0;
+            self.history.push(Change {
+                profile: self.profile.clone(),
+                before,
+                after,
+            });
+            self.history
+                .drain(..self.history.len().saturating_sub(HISTORY));
+        }
         self.reload()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.undone < self.history.len()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.undone > 0
+    }
+
+    /// Puts the file of the last done change back; shows its profile.
+    pub fn undo(&mut self) -> Result<()> {
+        let i = self
+            .history
+            .len()
+            .checked_sub(self.undone + 1)
+            .context("nothing to undo")?;
+        let c = self.history[i].clone();
+        match &c.before {
+            Some(src) => {
+                edit::restore(&self.dir, &c.profile, src)?;
+            }
+            None => match std::fs::remove_file(self.file(&c.profile)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+        self.undone += 1;
+        self.after_history(&c.profile)
+    }
+
+    pub fn redo(&mut self) -> Result<()> {
+        anyhow::ensure!(self.undone > 0, "nothing to redo");
+        let c = self.history[self.history.len() - self.undone].clone();
+        edit::restore(&self.dir, &c.profile, &c.after)?;
+        self.undone -= 1;
+        self.after_history(&c.profile)
+    }
+
+    fn after_history(&mut self, profile: &str) -> Result<()> {
+        self.reload()?;
+        if self.profile != profile {
+            let sel = self.selected;
+            self.set_profile(profile);
+            self.selected = sel;
+        }
+        // The shown page or folder may be gone.
+        if self.page().is_none() {
+            self.at = Location::Page(1);
+        }
+        Ok(())
+    }
+
+    /// Opens a folder of the shown profile.
+    pub fn open_folder(&mut self, name: &str) -> Result<()> {
+        let exists = self.current().is_some_and(|p| p.folders.contains_key(name));
+        anyhow::ensure!(exists, "no folder {name:?} in this profile");
+        self.at = Location::Folder(name.to_owned());
+        self.selected = None;
+        Ok(())
+    }
+
+    /// The folder a binding opens, if it is a folder key.
+    pub fn folder_of(b: &Binding) -> Option<&str> {
+        (b.action == config::FOLDER_ACTION)
+            .then(|| b.args.get("folder")?.as_str())
+            .flatten()
+    }
+
+    /// Back from a folder to the first page.
+    pub fn close_folder(&mut self) {
+        if matches!(self.at, Location::Folder(_)) {
+            self.at = Location::Page(1);
+            self.selected = None;
+        }
+    }
+
+    /// Exchanges two slots of the shown page (drag and drop).
+    pub fn swap(&mut self, kind: Kind, a: usize, b: usize) -> Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        let at = self.at.clone();
+        let sa = SlotRef {
+            at: at.clone(),
+            kind,
+            index: a,
+        };
+        let sb = SlotRef { at, kind, index: b };
+        self.change(|src| edit::swap(src, &sa, &sb))?;
+        self.selected = Some((kind, b));
+        Ok(())
+    }
+
+    /// Puts action `id` on a slot of the shown page (drop from the library).
+    pub fn assign_to(&mut self, kind: Kind, index: usize, id: &str) -> Result<()> {
+        self.selected = Some((kind, index));
+        self.assign(id)
+    }
+
+    pub fn copy(&mut self) -> Result<()> {
+        let b = self.selected_binding().context("nothing to copy")?;
+        let item = self.item(&b.action);
+        let json = binding_json(b, item, b.label.as_deref().unwrap_or(""), &[])?;
+        self.clip = Some(Clip::Copy(json));
+        Ok(())
+    }
+
+    pub fn cut(&mut self) -> Result<()> {
+        anyhow::ensure!(self.selected_binding().is_some(), "nothing to cut");
+        let slot = self.slot_ref().context("nothing to cut")?;
+        self.clip = Some(Clip::Cut {
+            profile: self.profile.clone(),
+            slot,
+        });
+        Ok(())
+    }
+
+    /// Pastes a copy onto the selected slot, or moves a cut slot there.
+    pub fn paste(&mut self) -> Result<()> {
+        let target = self.slot_ref().context("select a key or dial first")?;
+        match self.clip.clone().context("nothing copied")? {
+            Clip::Copy(json) => {
+                let ok = self
+                    .item(json["action"].as_str().unwrap_or(""))
+                    .is_none_or(|i| slot_kind(i.slot) == target.kind);
+                anyhow::ensure!(ok, "that action does not fit here");
+                self.change(|src| edit::set(src, &target, Some(&json)))
+            }
+            Clip::Cut { profile, slot } => {
+                anyhow::ensure!(
+                    profile == self.profile,
+                    "cut and paste works within one profile"
+                );
+                anyhow::ensure!(slot.kind == target.kind, "keys and dials do not mix");
+                self.change(|src| edit::swap(src, &slot, &target))?;
+                self.clip = None;
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether a cut slot waits to be pasted.
+    pub fn clip_pending(&self) -> bool {
+        matches!(self.clip, Some(Clip::Cut { .. }))
+    }
+
+    pub fn remove_page(&mut self) -> Result<()> {
+        let Location::Page(n) = self.at else {
+            anyhow::bail!("open a page first");
+        };
+        self.change(|src| edit::page_remove(src, n))?;
+        let pages = self.current().map_or(1, |p| p.pages.len());
+        self.at = Location::Page(n.min(pages).max(1));
+        self.selected = None;
+        Ok(())
+    }
+
+    /// Moves the shown page one place left (`-1`) or right (`1`).
+    pub fn move_page(&mut self, by: isize) -> Result<()> {
+        let Location::Page(n) = self.at else {
+            anyhow::bail!("open a page first");
+        };
+        let pages = self.current().map_or(0, |p| p.pages.len());
+        let to = n.saturating_add_signed(by);
+        if to == 0 || to > pages || to == n {
+            return Ok(());
+        }
+        self.change(|src| edit::page_move(src, n, to))?;
+        self.at = Location::Page(to);
+        Ok(())
+    }
+
+    /// Moves the selection with the arrow keys over keys (row by row) and
+    /// dials (below the last key row); nothing selected starts at key 1.
+    pub fn step(&mut self, dx: i32, dy: i32) {
+        let model = self.current().map(|p| p.device).unwrap_or_default();
+        self.selected = Some(step(
+            self.selected,
+            dx,
+            dy,
+            model.columns(),
+            model.keys(),
+            model.dials(),
+        ));
     }
 
     pub fn reload(&mut self) -> Result<()> {
@@ -217,6 +451,65 @@ impl State {
         let pages = self.current().map_or(1, |p| p.pages.len());
         self.set_page(pages);
         Ok(())
+    }
+}
+
+/// Undo steps kept.
+const HISTORY: usize = 100;
+
+/// Whether an action can go on a slot of `kind`.
+pub fn fits(item: &Item, kind: Kind) -> bool {
+    slot_kind(item.slot) == kind
+}
+
+fn slot_kind(s: Slot) -> Kind {
+    match s {
+        Slot::Key => Kind::Key,
+        Slot::Dial => Kind::Dial,
+    }
+}
+
+/// Selection after an arrow key. Keys form a grid of `columns`; the dials
+/// are a row below it, spread over the same width.
+pub fn step(
+    from: Option<(Kind, usize)>,
+    dx: i32,
+    dy: i32,
+    columns: usize,
+    keys: usize,
+    dials: usize,
+) -> (Kind, usize) {
+    let Some((kind, i)) = from else {
+        return if keys > 0 {
+            (Kind::Key, 1)
+        } else {
+            (Kind::Dial, 1)
+        };
+    };
+    let clamp = |v: i64, n: usize| v.clamp(1, n.max(1) as i64) as usize;
+    let columns = columns.max(1);
+    let rows = keys.div_ceil(columns);
+    match kind {
+        Kind::Key => {
+            let (row, col) = ((i - 1) / columns, (i - 1) % columns);
+            if dy > 0 && row + 1 >= rows && dials > 0 {
+                // Into the dial row, under the same part of the width.
+                return (Kind::Dial, col * dials / columns + 1);
+            }
+            let row = (row as i64 + i64::from(dy)).clamp(0, rows as i64 - 1);
+            let col = (col as i64 + i64::from(dx)).clamp(0, columns as i64 - 1);
+            (Kind::Key, clamp(row * columns as i64 + col + 1, keys))
+        }
+        Kind::Dial => {
+            if dy < 0 && keys > 0 {
+                let col = (i - 1) * columns / dials.max(1);
+                return (
+                    Kind::Key,
+                    clamp(((rows - 1) * columns + col + 1) as i64, keys),
+                );
+            }
+            (Kind::Dial, clamp(i as i64 + i64::from(dx), dials))
+        }
     }
 }
 
@@ -361,6 +654,86 @@ mod tests {
         assert!(binding_json(&b, Some(&it), "", &[("n".into(), "x".into())]).is_err());
         let text = binding_json(&b, None, "", &[("n".into(), "3".into())]).unwrap();
         assert_eq!(text["args"]["n"], "3");
+    }
+
+    #[test]
+    fn undo_redo_and_moves() {
+        let dir = std::env::temp_dir().join(format!("ld-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        let file = dir.join("profiles").join(format!("{}.toml", s.profile));
+        assert!(!file.exists());
+        assert!(!s.can_undo());
+
+        s.selected = Some((Kind::Key, 5));
+        s.assign("system.lock").unwrap();
+        assert_eq!(s.selected_binding().unwrap().action, "system.lock");
+        let first = s.binding(Kind::Key, 1).unwrap().action.clone();
+
+        // Drag key 5 onto key 1.
+        s.swap(Kind::Key, 5, 1).unwrap();
+        assert_eq!(s.binding(Kind::Key, 1).unwrap().action, "system.lock");
+        assert_eq!(s.binding(Kind::Key, 5).unwrap().action, first);
+
+        s.undo().unwrap();
+        assert_eq!(s.binding(Kind::Key, 5).unwrap().action, "system.lock");
+        s.undo().unwrap();
+        // Back to the built-in profile: the file is gone.
+        assert!(!file.exists());
+        assert!(!s.can_undo() && s.can_redo());
+        s.redo().unwrap();
+        assert_eq!(s.binding(Kind::Key, 5).unwrap().action, "system.lock");
+
+        // Copy key 5 to key 2, then cut key 2 and paste on key 3 (a swap).
+        s.selected = Some((Kind::Key, 5));
+        s.copy().unwrap();
+        s.selected = Some((Kind::Key, 2));
+        s.paste().unwrap();
+        assert_eq!(s.binding(Kind::Key, 2).unwrap().action, "system.lock");
+        s.cut().unwrap();
+        s.selected = Some((Kind::Key, 3));
+        let third = s.binding(Kind::Key, 3).map(|b| b.action.clone());
+        s.paste().unwrap();
+        assert_eq!(s.binding(Kind::Key, 3).unwrap().action, "system.lock");
+        assert_eq!(s.binding(Kind::Key, 2).map(|b| b.action.clone()), third);
+        // A key action does not fit on a dial.
+        s.selected = Some((Kind::Dial, 1));
+        s.clip = Some(Clip::Copy(serde_json::json!({ "action": "system.lock" })));
+        assert!(s.paste().is_err());
+
+        // A new change after undo drops the redo steps.
+        s.undo().unwrap();
+        s.selected = Some((Kind::Key, 8));
+        s.clear().unwrap();
+        assert!(!s.can_redo());
+
+        // Pages: add, move left, remove.
+        let pages = s.current().unwrap().pages.len();
+        s.add_page().unwrap();
+        assert_eq!(s.at, Location::Page(pages + 1));
+        s.move_page(-1).unwrap();
+        assert_eq!(s.at, Location::Page(pages));
+        s.remove_page().unwrap();
+        assert_eq!(s.current().unwrap().pages.len(), pages);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn arrows() {
+        // Stream Deck +: 4 × 2 keys, 4 dials.
+        let s = |from, dx, dy| step(Some(from), dx, dy, 4, 8, 4);
+        assert_eq!(step(None, 1, 0, 4, 8, 4), (Kind::Key, 1));
+        assert_eq!(s((Kind::Key, 1), 1, 0), (Kind::Key, 2));
+        assert_eq!(s((Kind::Key, 4), 1, 0), (Kind::Key, 4));
+        assert_eq!(s((Kind::Key, 2), 0, 1), (Kind::Key, 6));
+        assert_eq!(s((Kind::Key, 6), 0, 1), (Kind::Dial, 2));
+        assert_eq!(s((Kind::Dial, 2), 0, -1), (Kind::Key, 6));
+        assert_eq!(s((Kind::Dial, 4), 1, 0), (Kind::Dial, 4));
+        assert_eq!(s((Kind::Dial, 1), 0, 1), (Kind::Dial, 1));
+        // Mini: 3 × 2, no dials.
+        assert_eq!(step(Some((Kind::Key, 5)), 0, 1, 3, 6, 0), (Kind::Key, 5));
+        // + XL: 9 × 4 keys, 6 dials.
+        assert_eq!(step(Some((Kind::Key, 36)), 0, 1, 9, 36, 6), (Kind::Dial, 6));
     }
 
     #[test]

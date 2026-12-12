@@ -62,6 +62,7 @@ pub fn set(
         None => Value::InlineTable(InlineTable::new()),
     };
     put(&mut doc, slot, value)?;
+    trim(&mut doc, slot)?;
     finish(doc)
 }
 
@@ -73,8 +74,12 @@ pub fn swap(src: &str, a: &SlotRef, b: &SlotRef) -> Result<String, EditError> {
     let mut doc = parse(src)?;
     let va = take(&mut doc, a)?;
     let vb = take(&mut doc, b)?;
+    // Trim only after both: the later slot may be the last one, and must
+    // keep its place (and line) while empty in between.
     put(&mut doc, a, vb)?;
     put(&mut doc, b, va)?;
+    trim(&mut doc, a)?;
+    trim(&mut doc, b)?;
     finish(doc)
 }
 
@@ -439,8 +444,17 @@ fn take(doc: &mut DocumentMut, slot: &SlotRef) -> Result<Value, EditError> {
 fn put(doc: &mut DocumentMut, slot: &SlotRef, mut value: Value) -> Result<(), EditError> {
     let arr = slots(doc, slot)?;
     let i = slot.index - 1;
+    // New slots of a list written one per line go on their own lines too.
+    let line = arr.iter().last().map(|v| v.decor().clone()).filter(|d| {
+        d.prefix()
+            .and_then(|p| p.as_str())
+            .is_some_and(|p| p.contains('\n'))
+    });
     while arr.len() <= i {
         arr.push(InlineTable::new());
+        if let (Some(d), Some(v)) = (&line, arr.iter_mut().last()) {
+            *v.decor_mut() = d.clone();
+        }
     }
     // Keep the position's whitespace (one slot per line stays that way).
     let decor = arr.get(i).map(|v| v.decor().clone());
@@ -448,7 +462,13 @@ fn put(doc: &mut DocumentMut, slot: &SlotRef, mut value: Value) -> Result<(), Ed
         *value.decor_mut() = d;
     }
     arr.replace(i, value);
-    // Trailing empty slots carry no information.
+    Ok(())
+}
+
+/// Drops trailing empty slots of the slot's list; they carry no
+/// information.
+fn trim(doc: &mut DocumentMut, slot: &SlotRef) -> Result<(), EditError> {
+    let arr = slots(doc, slot)?;
     while !arr.is_empty() && arr.get(arr.len() - 1).is_some_and(is_empty) {
         arr.remove(arr.len() - 1);
     }
@@ -594,6 +614,33 @@ keys = [{ action = "capture.qr" }]
             "system.lock"
         );
         assert!(out.contains("# lock it"), "{out}");
+    }
+
+    #[test]
+    fn padding_a_list_one_per_line_keeps_lines() {
+        let out = set(
+            SRC,
+            &key(Location::Page(1), 5),
+            Some(&json!({ "action": "system.suspend" })),
+        )
+        .unwrap();
+        assert!(
+            out.contains(
+                "  { action = \"launcher.terminal\" },\n  {},\n  { action = \"system.suspend\" },\n]"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn swap_with_the_last_slot_keeps_lines() {
+        let out = swap(SRC, &key(Location::Page(1), 1), &key(Location::Page(1), 3)).unwrap();
+        assert!(
+            out.contains(
+                "keys = [\n  { action = \"launcher.terminal\" },   # lock it\n  {},\n  { action = \"system.lock\" },\n]"
+            ),
+            "{out}"
+        );
     }
 
     #[test]

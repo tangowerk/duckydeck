@@ -21,8 +21,8 @@ Runs on its own; with [luneo](https://github.com/tangowerk/luneo) it becomes par
 
 > luneodeck was called **duckydeck** and was built for Omarchy. It is now a standalone
 > Linux app; on the first start it copies `~/.config/duckydeck` to `~/.config/luneodeck`.
-> The graphical editor is being rebuilt (`luneodeck edit`): assigning actions, labels
-> and parameters works; drag and drop, folders, icons and profile management follow.
+> The graphical editor is being rebuilt (`luneodeck edit`): actions, labels, parameters,
+> pages, folders, drag and drop and undo work; icons and profile management follow.
 
 ## Highlights
 
@@ -70,8 +70,11 @@ programs or system services are missing (see the optional dependencies) show a w
 - **Touch strip:** swipe left/right to change the page.
 - **Editor:** `luneodeck edit` opens the graphical editor. Click a key or dial (or press
   it on the deck – the deck runs no actions while the editor is open), then double-click
-  an action to put it there; label and parameters are in the inspector on the right.
-  Changes are written to your profile right away and the deck follows.
+  an action to put it there (or drag it); drag keys to swap them. Label and parameters
+  are in the inspector on the right. Keyboard: arrows select, `/` searches, Enter puts
+  the picked action or opens a folder, Del clears, Ctrl+C/X/V copy, cut (move) and
+  paste, Ctrl+Z/Y undo and redo, Esc goes back. Changes are written to your profile
+  right away and the deck follows.
 - **CLI:**
 
 ```
@@ -209,6 +212,7 @@ cargo run -p luneodeckd -- --debug
 LUNEODECK_FAKE_DEVICE=1 cargo run -p luneodeckd   # no device: renders to $XDG_RUNTIME_DIR/luneodeck/fake/deck.png
                                                   # (or a model id: =mk2, =plus_xl …)
 scripts/check.sh                                  # fmt + clippy + tests
+scripts/gui-test.sh start                         # editor in a headless sway (needs sway, grim, wtype)
 ```
 
 Package: [packaging/PKGBUILD](packaging/PKGBUILD).

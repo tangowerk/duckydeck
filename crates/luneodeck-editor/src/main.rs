@@ -39,6 +39,8 @@ struct App {
     /// Number of the latest preview request; older answers are dropped.
     preview_seq: u64,
     message: (String, bool),
+    /// Success note for the next message line.
+    pending_note: Option<String>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -51,6 +53,7 @@ fn main() -> anyhow::Result<()> {
         shown: None,
         preview_seq: 0,
         message: (String::new(), false),
+        pending_note: None,
     }));
     wire(&ui, &app);
     load_actions(&ui, &app);
@@ -65,10 +68,13 @@ fn main() -> anyhow::Result<()> {
 fn act(ui: &slint::Weak<Editor>, app: &Shared, f: impl FnOnce(&mut App) -> anyhow::Result<()>) {
     let Some(ui) = ui.upgrade() else { return };
     let res = f(&mut app.borrow_mut());
-    app.borrow_mut().message = match res {
-        Ok(()) => (String::new(), false),
+    let mut a = app.borrow_mut();
+    let note = a.pending_note.take();
+    a.message = match res {
+        Ok(()) => (note.unwrap_or_default(), false),
         Err(e) => (format!("{e:#}"), true),
     };
+    drop(a);
     refresh(&ui, app);
 }
 
@@ -146,6 +152,110 @@ fn wire(ui: &Editor, app: &Shared) {
             }
         });
     }
+    // Plain actions on the state, one callback each.
+    macro_rules! on {
+        ($setter:ident, |$a:ident $(, $arg:ident)*| $body:expr) => {{
+            let (w, app) = (w.clone(), app.clone());
+            ui.$setter(move |$($arg),*| act(&w, &app, |$a| $body));
+        }};
+    }
+    on!(on_undo, |a| a.state.undo());
+    on!(on_redo, |a| a.state.redo());
+    on!(on_remove_page, |a| a.state.remove_page());
+    on!(on_move_page, |a, by| a.state.move_page(by as isize));
+    on!(on_open_folder, |a| {
+        let folder = a
+            .state
+            .selected_binding()
+            .and_then(State::folder_of)
+            .map(str::to_owned);
+        match folder {
+            Some(f) => a.state.open_folder(&f),
+            None => Ok(()),
+        }
+    });
+    on!(on_close_folder, |a| {
+        a.state.close_folder();
+        Ok(())
+    });
+    on!(on_step, |a, dx, dy| {
+        a.state.step(dx, dy);
+        Ok(())
+    });
+    on!(on_escape, |a| {
+        if a.state.selected.is_some() && !a.state.clip_pending() {
+            a.state.selected = None;
+        } else {
+            a.state.clip = None;
+            a.state.close_folder();
+        }
+        Ok(())
+    });
+    on!(on_open_slot, |a, dial, index| {
+        let kind = if dial { Kind::Dial } else { Kind::Key };
+        a.state.selected = Some((kind, usize::try_from(index).unwrap_or(1)));
+        let folder = a
+            .state
+            .selected_binding()
+            .and_then(State::folder_of)
+            .map(str::to_owned);
+        match folder {
+            Some(f) => a.state.open_folder(&f),
+            None => Ok(()),
+        }
+    });
+    on!(on_drop_slot, |a, from, to| {
+        let (kind, from, to) = (slot_kind(from), from.unsigned_abs() as usize, to);
+        anyhow::ensure!(kind == slot_kind(to), "keys and dials do not mix");
+        a.state.swap(kind, from, to.unsigned_abs() as usize)
+    });
+    on!(on_drop_action, |a, id, to| {
+        let kind = slot_kind(to);
+        let fits = a.state.item(&id).is_none_or(|i| state::fits(i, kind));
+        anyhow::ensure!(fits, "that action does not fit here");
+        a.state.assign_to(kind, to.unsigned_abs() as usize, &id)
+    });
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_shortcut(move |text, shift| {
+            let name = shortcut(&text, shift);
+            let run: fn(&mut App) -> anyhow::Result<()> = match name {
+                "undo" => |a| a.state.undo(),
+                "redo" => |a| a.state.redo(),
+                "copy" => |a| a.state.copy().map(|()| a.note("Copied")),
+                "cut" => |a| {
+                    a.state
+                        .cut()
+                        .map(|()| a.note("Cut – paste it on another slot"))
+                },
+                "paste" => |a| a.state.paste(),
+                _ => return name.into(),
+            };
+            act(&w, &app, run);
+            name.into()
+        });
+    }
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_enter(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let picked = ui.get_picked().to_string();
+            act(&w, &app, |a| {
+                let folder = a
+                    .state
+                    .selected_binding()
+                    .and_then(State::folder_of)
+                    .map(str::to_owned);
+                // A folder key opens; overwriting it takes a deliberate
+                // double-click, drag or the button.
+                match folder {
+                    Some(f) => a.state.open_folder(&f),
+                    None if !picked.is_empty() => a.state.assign(&picked),
+                    None => Ok(()),
+                }
+            });
+        });
+    }
     {
         let (w, app) = (w.clone(), app.clone());
         ui.on_save(move |label, params| {
@@ -178,6 +288,9 @@ fn refresh(ui: &Editor, app: &Shared) {
         };
         ui.set_page(page);
         ui.set_location(location.into());
+        ui.set_in_folder(matches!(s.at, Location::Folder(_)));
+        ui.set_can_undo(s.can_undo());
+        ui.set_can_redo(s.can_redo());
 
         let model = p.map(|p| p.device).unwrap_or_default();
         ui.set_columns(to_i32(model.columns()));
@@ -211,11 +324,12 @@ fn refresh(ui: &Editor, app: &Shared) {
                 })
                 .collect()
         };
-        ui.set_keys(ModelRc::new(VecModel::from(slots(Kind::Key, model.keys()))));
-        ui.set_dials(ModelRc::new(VecModel::from(slots(
-            Kind::Dial,
-            model.dials(),
-        ))));
+        if let Some(m) = update(ui.get_keys(), slots(Kind::Key, model.keys())) {
+            ui.set_keys(m);
+        }
+        if let Some(m) = update(ui.get_dials(), slots(Kind::Dial, model.dials())) {
+            ui.set_dials(m);
+        }
 
         // Inspector.
         ui.set_has_selection(s.selected.is_some());
@@ -228,6 +342,7 @@ fn refresh(ui: &Editor, app: &Shared) {
         let b = s.selected_binding();
         let item = b.and_then(|b| s.item(&b.action));
         ui.set_action_id(b.map(|b| b.action.clone()).unwrap_or_default().into());
+        ui.set_folder(b.and_then(State::folder_of).unwrap_or_default().into());
         ui.set_action_label(
             item.map(|i| i.label.clone())
                 .or_else(|| b.map(|b| b.action.clone()))
@@ -272,7 +387,24 @@ fn refresh_rows(ui: &Editor, a: &App) {
             available: r.available,
         })
         .collect();
-    ui.set_rows(ModelRc::new(VecModel::from(rows)));
+    if let Some(m) = update(ui.get_rows(), rows) {
+        ui.set_rows(m);
+    }
+}
+
+/// Changes the rows of a shown list in place, so its elements stay (a
+/// double click keeps its target); a new model only when the length
+/// changes.
+fn update<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
+    if current.row_count() != rows.len() {
+        return Some(ModelRc::new(VecModel::from(rows)));
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if current.row_data(i).as_ref() != Some(&row) {
+            current.set_row_data(i, row);
+        }
+    }
+    None
 }
 
 /// Text for a key without preview image.
@@ -442,6 +574,57 @@ fn learn(ui: &Editor, app: &Shared) {
     });
 }
 
+/// The editor shortcut for Ctrl + `text` (a letter, or the control
+/// character xkb makes of it); "" when there is none.
+fn shortcut(text: &str, shift: bool) -> &'static str {
+    let Some(c) = text.chars().next() else {
+        return "";
+    };
+    // Ctrl+A … Ctrl+Z may arrive as 0x01 … 0x1a.
+    let c = match u8::try_from(c) {
+        Ok(b @ 1..=26) => char::from(b'a' + b - 1),
+        _ => c.to_ascii_lowercase(),
+    };
+    match (c, shift) {
+        ('z', false) => "undo",
+        ('z', true) | ('y', _) => "redo",
+        ('c', _) => "copy",
+        ('x', _) => "cut",
+        ('v', _) => "paste",
+        ('f', _) => "search",
+        _ => "",
+    }
+}
+
+/// Kind of a slot passed as int (key n, dial -n).
+fn slot_kind(slot: i32) -> Kind {
+    if slot < 0 { Kind::Dial } else { Kind::Key }
+}
+
+impl App {
+    /// A short success note in the message line (kept by `act`).
+    fn note(&mut self, text: &str) {
+        self.pending_note = Some(text.to_owned());
+    }
+}
+
 fn to_i32(n: usize) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts() {
+        assert_eq!(shortcut("z", false), "undo");
+        assert_eq!(shortcut("\u{1a}", false), "undo");
+        assert_eq!(shortcut("Z", true), "redo");
+        assert_eq!(shortcut("\u{19}", false), "redo");
+        assert_eq!(shortcut("\u{3}", false), "copy");
+        assert_eq!(shortcut("v", false), "paste");
+        assert_eq!(shortcut("q", false), "");
+        assert_eq!(shortcut("", false), "");
+    }
 }
