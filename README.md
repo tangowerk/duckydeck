@@ -22,7 +22,7 @@ Runs on its own; with [luneo](https://github.com/tangowerk/luneo) it becomes par
 > luneodeck was called **duckydeck** and was built for Omarchy. It is now a standalone
 > Linux app; on the first start it copies `~/.config/duckydeck` to `~/.config/luneodeck`.
 > The graphical editor is being rebuilt (`luneodeck edit`): actions, labels, parameters,
-> pages, folders, drag and drop, undo and profiles work; the icon browser follows.
+> pages, folders, drag and drop, undo, profiles and icons work.
 
 ## Highlights
 
@@ -77,6 +77,9 @@ programs or system services are missing (see the optional dependencies) show a w
   right away and the deck follows. Folder, profile and app parameters are picked from a
   list. The *Profile* tab renames the profile, sets the window match for the automatic
   switch, creates profiles (empty or as a copy) and deletes them (Ctrl+Z brings them back).
+  *Icon → Choose…* searches the built-in icons, your own and installed icon libraries
+  (`luneodeck icons library`); *Import file…* adds an SVG or PNG through the desktop's
+  file dialog (xdg-desktop-portal).
 - **CLI:**
 
 ```

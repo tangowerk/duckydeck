@@ -4,7 +4,7 @@
 //! picks up the written file by itself.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use luneodeck_core::apps::{self, App};
@@ -13,6 +13,7 @@ use luneodeck_core::config::{self, Binding, Loaded, Page, Profile};
 use luneodeck_core::edit::{self, EditError, Kind, Location, SlotRef};
 use luneodeck_core::library::{self, Item, Param, ParamKind, Slot};
 use luneodeck_core::script;
+use luneodeck_core::{custom_icons, icon_libraries, icons};
 
 pub struct State {
     pub dir: PathBuf,
@@ -34,6 +35,33 @@ pub struct State {
     /// Installed apps, for `app` parameters.
     pub apps: Vec<App>,
 }
+
+/// Where an icon of the picker comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IconSource {
+    Builtin,
+    /// In `<config dir>/icons`.
+    User,
+    /// An installed icon library; imported as a user icon when picked.
+    Library {
+        library: &'static str,
+        path: PathBuf,
+    },
+}
+
+/// One icon of the picker.
+#[derive(Debug, Clone)]
+pub struct IconChoice {
+    pub name: String,
+    pub source: IconSource,
+    /// SVG (with `currentColor`) or PNG.
+    pub data: Vec<u8>,
+}
+
+/// Most icons the picker shows at once.
+pub const ICON_LIMIT: usize = 400;
+/// Most library hits among them.
+const LIBRARY_LIMIT: usize = 150;
 
 /// One change to a profile file: its content before and after (`None`:
 /// no file; for a built-in profile its default applies, others are gone).
@@ -490,6 +518,131 @@ impl State {
         })
     }
 
+    /// Icons for the picker whose name contains every word of `query`:
+    /// built-in, then the user's own, then hits from installed libraries
+    /// (only when searching).
+    pub fn icons(&self, query: &str) -> Vec<IconChoice> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let hit = |name: &str, extra: &str| {
+            words
+                .iter()
+                .all(|w| name.contains(w.as_str()) || extra.contains(w.as_str()))
+        };
+        let mut out: Vec<IconChoice> = icons::all()
+            .filter(|(name, category, _)| hit(name, category))
+            .map(|(name, _, svg)| IconChoice {
+                name: name.to_owned(),
+                source: IconSource::Builtin,
+                data: svg.to_vec(),
+            })
+            .collect();
+        if let Some(dir) = custom_icons::dir() {
+            out.extend(
+                custom_icons::all(&dir)
+                    .into_iter()
+                    .filter(|(name, _)| hit(name, "user"))
+                    .map(|(name, data)| IconChoice {
+                        name,
+                        source: IconSource::User,
+                        data,
+                    }),
+            );
+        }
+        if !words.is_empty()
+            && let Some(base) = icon_libraries::dir()
+        {
+            for h in icon_libraries::search(&base, query, LIBRARY_LIMIT) {
+                let Ok(data) = std::fs::read(&h.path) else {
+                    continue;
+                };
+                out.push(IconChoice {
+                    name: h.name,
+                    source: IconSource::Library {
+                        library: h.library,
+                        path: h.path,
+                    },
+                    data,
+                });
+            }
+        }
+        out.truncate(ICON_LIMIT);
+        out
+    }
+
+    /// Whether any icon library is installed (searched by `icons`).
+    pub fn has_icon_libraries() -> bool {
+        icon_libraries::dir().is_some_and(|base| {
+            icon_libraries::LIBRARIES
+                .iter()
+                .any(|l| icon_libraries::installed(&base, l))
+        })
+    }
+
+    /// Puts `icon` on the selected slot, importing a library icon first
+    /// (as `<library>-<name>`).
+    pub fn choose_icon(&mut self, icon: &IconChoice) -> Result<()> {
+        let name = match &icon.source {
+            IconSource::Builtin | IconSource::User => icon.name.clone(),
+            IconSource::Library { library, path } => {
+                let dir = custom_icons::dir().context("neither XDG_CONFIG_HOME nor HOME is set")?;
+                let name: String = format!("{library}-{}", icon.name)
+                    .chars()
+                    .take(64)
+                    .collect();
+                custom_icons::add(&dir, path, Some(&name))?
+            }
+        };
+        self.set_icon(Some(&name))
+    }
+
+    /// Imports an SVG or PNG file as a user icon and puts it on the
+    /// selected slot; returns its name.
+    pub fn import_icon(&mut self, path: &Path) -> Result<String> {
+        anyhow::ensure!(
+            self.selected_binding().is_some(),
+            "select a key or dial with an action first"
+        );
+        let dir = custom_icons::dir().context("neither XDG_CONFIG_HOME nor HOME is set")?;
+        let name = custom_icons::add(&dir, path, None)?;
+        self.set_icon(Some(&name))?;
+        Ok(name)
+    }
+
+    /// Sets (or with `None` removes) the icon of the selected slot.
+    pub fn set_icon(&mut self, icon: Option<&str>) -> Result<()> {
+        let slot = self.slot_ref().context("select a key or dial first")?;
+        let b = self.selected_binding().context("the slot is empty")?;
+        if b.icon.as_deref() == icon {
+            return Ok(());
+        }
+        let item = self.item(&b.action);
+        let mut json = binding_json(b, item, b.label.as_deref().unwrap_or(""), &[])?;
+        match icon {
+            Some(name) => json["icon"] = name.into(),
+            None => {
+                if let Some(m) = json.as_object_mut() {
+                    m.remove("icon");
+                }
+            }
+        }
+        self.change(|src| edit::set(src, &slot, Some(&json)))
+    }
+
+    /// The icon the selected slot shows: its own, else its action's.
+    /// (name, explicit, SVG or PNG data).
+    pub fn slot_icon(&self) -> Option<(String, bool, Vec<u8>)> {
+        let b = self.selected_binding()?;
+        if let Some(name) = &b.icon {
+            let data = icons::get(name)
+                .map(<[u8]>::to_vec)
+                .or_else(|| custom_icons::load(&custom_icons::dir()?, name));
+            return Some((name.clone(), true, data.unwrap_or_default()));
+        }
+        let name = self.item(&b.action)?.icon.clone();
+        let data = icons::get(&name)?.to_vec();
+        Some((name, false, data))
+    }
+
     /// Whether a cut slot waits to be pasted.
     pub fn clip_pending(&self) -> bool {
         matches!(self.clip, Some(Clip::Cut { .. }))
@@ -927,6 +1080,41 @@ mod tests {
         );
         // Nothing was written, so there is no directory to remove.
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn icons() {
+        let base = std::env::temp_dir().join(format!("ld-editor-i-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("luneodeck");
+        // Only built-in icons are set; user icons and libraries are read
+        // from the real directories and not changed.
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        let all = s.icons("");
+        assert!(
+            all.iter()
+                .any(|i| i.name == "lock" && i.source == IconSource::Builtin)
+        );
+        let locks = s.icons("lock");
+        assert!(!locks.is_empty() && locks.iter().all(|i| i.name.contains("lock")));
+        assert!(
+            s.icons("system").iter().any(|i| i.name == "lock"),
+            "category matches"
+        );
+
+        s.selected = Some((Kind::Key, 5));
+        s.assign("system.lock").unwrap();
+        let (name, explicit, data) = s.slot_icon().unwrap();
+        assert!(!explicit && !data.is_empty(), "action icon {name}");
+        s.set_icon(Some("power")).unwrap();
+        assert_eq!(s.selected_binding().unwrap().icon.as_deref(), Some("power"));
+        assert!(s.slot_icon().unwrap().1);
+        s.set_icon(None).unwrap();
+        assert_eq!(s.selected_binding().unwrap().icon, None);
+        assert_eq!(s.selected_binding().unwrap().action, "system.lock");
+        s.undo().unwrap();
+        assert_eq!(s.selected_binding().unwrap().icon.as_deref(), Some("power"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

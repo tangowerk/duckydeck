@@ -6,6 +6,12 @@
 
 import { Button, ComboBox, LineEdit, ListView, AboutSlint } from "std-widgets.slint";
 
+export struct IconData {
+    name: string,
+    image: image,
+    from: string,        // "", "user" or the library id
+}
+
 export struct SlotData {
     index: int,          // 1-based
     dial: bool,
@@ -170,6 +176,14 @@ export component Editor inherits Window {
     in-out property <string> label-text;
     in property <string> label-hint;
     in-out property <[ParamData]> params;
+    in property <image> icon-image;      // icon the selected slot shows
+    in property <string> icon-name;
+    in property <bool> icon-own;         // set on the slot, not the action's
+
+    // Icon picker.
+    in-out property <bool> icons-open;
+    in property <[IconData]> icon-list;
+    in property <string> icon-count;     // "120 icons" …
 
     // Profile tab.
     in-out property <int> tab;         // 0 slot, 1 profile
@@ -208,6 +222,10 @@ export component Editor inherits Window {
     callback save-profile(string, string, string); // name, class, title
     callback create-profile(string, bool);         // name, copy of this one
     callback delete-profile();
+    callback search-icons(string);
+    callback pick-icon(int);
+    callback default-icon();
+    callback import-icon();
     callback drop-slot(int, int);      // slot dragged onto slot
     callback drop-action(string, int); // library action dragged onto slot
 
@@ -587,6 +605,40 @@ export component Editor inherits Window {
                                 keys-scope.focus();
                             }
                         }
+                        Text { text: "Icon"; color: #aaaaaa; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 4px;
+                                background: #050505;
+                                Image {
+                                    source: root.icon-image;
+                                    width: 24px;
+                                    height: 24px;
+                                }
+                            }
+                            Text {
+                                text: root.icon-own ? root.icon-name : root.icon-name + " (default)";
+                                color: root.icon-own ? #dddddd : #888888;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Choose…";
+                                clicked => {
+                                    root.icons-open = true;
+                                    root.search-icons("");
+                                }
+                            }
+                            Button {
+                                text: "Reset";
+                                enabled: root.icon-own;
+                                clicked => { root.default-icon(); }
+                            }
+                        }
                         for p[i] in root.params: VerticalLayout {
                             spacing: 4px;
                             Text { text: p.name; color: #aaaaaa; }
@@ -695,6 +747,106 @@ export component Editor inherits Window {
                 Rectangle { vertical-stretch: 1; }
                 AboutSlint {
                     height: 60px;
+                }
+            }
+        }
+    }
+
+    // Icon picker, over everything.
+    if root.icons-open: FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.icons-open = false;
+                keys-scope.focus();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            background: #000000b0;
+            TouchArea {
+                clicked => {
+                    root.icons-open = false;
+                    keys-scope.focus();
+                }
+            }
+        }
+        picker := Rectangle {
+            property <int> cols: 9;
+            property <length> cell: 66px;
+            width: self.cols * self.cell + 32px;
+            height: min(root.height - 60px, 620px);
+            background: #1b1b1b;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #333333;
+            TouchArea { }  // clicks inside do not close
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text {
+                    text: "Icon for " + root.slot-title;
+                    color: #eeeeee;
+                    font-size: 16px;
+                }
+                icon-search := LineEdit {
+                    placeholder-text: "Search icons (built-in, yours, installed libraries)";
+                    init => { self.focus(); }
+                    edited(t) => { root.search-icons(t); }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    viewport-height: ceil(root.icon-list.length / picker.cols) * picker.cell;
+                    for ic[i] in root.icon-list: Rectangle {
+                        x: mod(i, picker.cols) * picker.cell;
+                        y: floor(i / picker.cols) * picker.cell;
+                        width: picker.cell - 6px;
+                        height: picker.cell - 6px;
+                        border-radius: 4px;
+                        background: ta.has-hover ? #2e2e2e : #0b0b0b;
+                        border-width: ic.name == root.icon-name && root.icon-own ? 2px : 0px;
+                        border-color: root.accent;
+                        Image {
+                            y: 8px;
+                            source: ic.image;
+                            width: 28px;
+                            height: 28px;
+                        }
+                        Text {
+                            y: parent.height - 18px;
+                            x: 3px;
+                            width: parent.width - 6px;
+                            text: ic.name;
+                            color: ic.from == "" ? #999999 : #7fb0d8;
+                            font-size: 9px;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                        ta := TouchArea {
+                            clicked => { root.pick-icon(i); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.icon-count;
+                        color: #777777;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        font-size: 11px;
+                    }
+                    Button {
+                        text: "Import file…";
+                        clicked => { root.import-icon(); }
+                    }
+                    Button {
+                        text: "Close";
+                        clicked => {
+                            root.icons-open = false;
+                            keys-scope.focus();
+                        }
+                    }
                 }
             }
         }

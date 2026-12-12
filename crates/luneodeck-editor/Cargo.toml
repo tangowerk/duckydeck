@@ -10,6 +10,10 @@ serde_json.workspace = true
 toml.workspace = true
 # GUI, under the Slint Royalty-free License 2.0 (attribution: AboutSlint in the window).
 slint = "1.19"
+# File dialog through the xdg-desktop-portal (no GTK).
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# PNG icons for the icon picker.
+resvg.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"

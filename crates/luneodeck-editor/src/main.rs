@@ -24,7 +24,7 @@ use state::State;
 mod ui {
     slint::include_modules!();
 }
-use ui::{Editor, ParamData, Row, SlotData};
+use ui::{Editor, IconData, ParamData, Row, SlotData};
 
 /// Preview images of one page, and what they show.
 struct Shown {
@@ -41,6 +41,10 @@ struct App {
     message: (String, bool),
     /// Success note for the next message line.
     pending_note: Option<String>,
+    /// Icons the picker shows.
+    icons: Vec<state::IconChoice>,
+    /// Decoded icon images by source and name.
+    icon_cache: std::collections::HashMap<String, slint::Image>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -48,13 +52,19 @@ type Shared = Rc<RefCell<App>>;
 fn main() -> anyhow::Result<()> {
     let state = State::open()?;
     let ui = Editor::new()?;
+    // Wayland app id, matching `StartupWMClass` of the .desktop file. Needs
+    // Slint's context (made by `Editor::new`); the system window comes later.
+    slint::set_xdg_app_id("luneodeck-editor")?;
     let app: Shared = Rc::new(RefCell::new(App {
         state,
         shown: None,
         preview_seq: 0,
         message: (String::new(), false),
         pending_note: None,
+        icons: Vec::new(),
+        icon_cache: std::collections::HashMap::new(),
     }));
+    PENDING.with(|p| *p.borrow_mut() = Some(app.clone()));
     wire(&ui, &app);
     load_actions(&ui, &app);
     learn(&ui, &app);
@@ -233,6 +243,55 @@ fn wire(ui: &Editor, app: &Shared) {
     }
     {
         let (w, app) = (w.clone(), app.clone());
+        ui.on_search_icons(move |query| {
+            let Some(ui) = w.upgrade() else { return };
+            show_icons(&ui, &mut app.borrow_mut(), &query);
+        });
+    }
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_pick_icon(move |i| {
+            let Some(icon) = usize::try_from(i)
+                .ok()
+                .and_then(|i| app.borrow().icons.get(i).cloned())
+            else {
+                return;
+            };
+            let imported = matches!(icon.source, state::IconSource::Library { .. });
+            act(&w, &app, |a| a.state.choose_icon(&icon));
+            icon_done(&w, &app, imported);
+        });
+    }
+    on!(on_default_icon, |a| a.state.set_icon(None));
+    {
+        let w = w.clone();
+        ui.on_import_icon(move || {
+            let w = w.clone();
+            // The portal dialog blocks; wait for it off the UI thread.
+            std::thread::spawn(move || {
+                let file = rfd::FileDialog::new()
+                    .set_title("Import icon")
+                    .add_filter("SVG or PNG", &["svg", "png"])
+                    .pick_file();
+                let Some(path) = file else { return };
+                let _ = slint::invoke_from_event_loop(move || {
+                    PENDING.with(|p| {
+                        let Some(app) = p.borrow().clone() else {
+                            return;
+                        };
+                        act(&w, &app, |a| {
+                            let name = a.state.import_icon(&path)?;
+                            a.note(&format!("Imported icon {name}"));
+                            Ok(())
+                        });
+                        icon_done(&w, &app, true);
+                    });
+                });
+            });
+        });
+    }
+    {
+        let (w, app) = (w.clone(), app.clone());
         ui.on_shortcut(move |text, shift| {
             let name = shortcut(&text, shift);
             let run: fn(&mut App) -> anyhow::Result<()> = match name {
@@ -382,6 +441,10 @@ fn refresh(ui: &Editor, app: &Shared) {
             _ => Vec::new(),
         };
         ui.set_params(ModelRc::new(VecModel::from(params)));
+        let (name, own, data) = s.slot_icon().unwrap_or_default();
+        ui.set_icon_image(icon_image(&data));
+        ui.set_icon_name(name.into());
+        ui.set_icon_own(own);
         ui.set_message(a.message.0.clone().into());
         ui.set_message_error(a.message.1);
         refresh_rows(ui, &a);
@@ -617,6 +680,80 @@ fn learn(ui: &Editor, app: &Shared) {
             eprintln!("luneodeck-editor: learn mode off: {e:#}");
         }
     });
+}
+
+/// Fills the icon picker for `query`.
+fn show_icons(ui: &Editor, a: &mut App, query: &str) {
+    a.icons = a.state.icons(query);
+    let App {
+        icons, icon_cache, ..
+    } = a;
+    let list: Vec<IconData> = icons
+        .iter()
+        .map(|ic| {
+            let from = match &ic.source {
+                state::IconSource::Builtin => "",
+                state::IconSource::User => "user",
+                state::IconSource::Library { library, .. } => library,
+            };
+            let image = icon_cache
+                .entry(format!("{from}:{}", ic.name))
+                .or_insert_with(|| icon_image(&ic.data))
+                .clone();
+            IconData {
+                name: ic.name.as_str().into(),
+                image,
+                from: from.into(),
+            }
+        })
+        .collect();
+    let n = list.len();
+    let count = if n >= state::ICON_LIMIT {
+        format!("First {n} icons – search to narrow them down")
+    } else if query.trim().is_empty() {
+        format!("{n} icons · search to include installed icon libraries")
+    } else if State::has_icon_libraries() {
+        format!("{n} icons")
+    } else {
+        format!("{n} icons · more with an icon library: luneodeck icons library")
+    };
+    ui.set_icon_count(count.into());
+    ui.set_icon_list(ModelRc::new(VecModel::from(list)));
+}
+
+/// After an icon was put on a slot: closes the picker unless that failed;
+/// a new user icon file makes the daemon reload (it caches them).
+fn icon_done(w: &slint::Weak<Editor>, app: &Shared, new_file: bool) {
+    if app.borrow().message.1 {
+        return;
+    }
+    if let Some(ui) = w.upgrade() {
+        ui.set_icons_open(false);
+    }
+    if new_file {
+        std::thread::spawn(|| {
+            let _ = daemon::request(Command::Reload);
+        });
+    }
+}
+
+/// An SVG icon (tinted light grey) or PNG as a Slint image; empty when it
+/// cannot be read.
+fn icon_image(data: &[u8]) -> slint::Image {
+    if data.starts_with(b"\x89PNG") {
+        let Ok(pixmap) = resvg::tiny_skia::Pixmap::decode_png(data) else {
+            return slint::Image::default();
+        };
+        let mut buf =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(pixmap.width(), pixmap.height());
+        for (out, px) in buf.make_mut_slice().iter_mut().zip(pixmap.pixels()) {
+            let c = px.demultiply();
+            *out = slint::Rgba8Pixel::new(c.red(), c.green(), c.blue(), c.alpha());
+        }
+        return slint::Image::from_rgba8(buf);
+    }
+    let svg = String::from_utf8_lossy(data).replace("currentColor", "#e6e6e6");
+    slint::Image::load_from_svg_data(svg.as_bytes()).unwrap_or_default()
 }
 
 /// The editor shortcut for Ctrl + `text` (a letter, or the control

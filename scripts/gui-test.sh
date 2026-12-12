@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Headless GUI test of luneodeck-editor: a sway of its own (no window on your
 # desktop), the daemon with a fake deck, and the editor on a copy of your
-# config. Input goes only into that sway.
+# config and an empty data dir (no icon libraries). Input goes only into
+# that sway.
 #
 #   scripts/gui-test.sh start          build, start sway + daemon + editor
 #   scripts/gui-test.sh restart        rebuild and restart the editor
@@ -18,9 +19,9 @@ RUN="${XDG_RUNTIME_DIR:?}/luneodeck-gui-test"
 mkdir -p "$RUN"
 
 display() { cat "$RUN/display" 2>/dev/null || { echo "gui-test: not started" >&2; exit 1; }; }
-pidkill() { [[ -f "$RUN/$1.pid" ]] && kill "$(cat "$RUN/$1.pid")" 2>/dev/null; rm -f "$RUN/$1.pid"; }
+pidkill() { [[ -f "$RUN/$1.pid" ]] && kill "$(cat "$RUN/$1.pid")" 2>/dev/null || true; rm -f "$RUN/$1.pid"; }
 editor() {
-  env -u DISPLAY WAYLAND_DISPLAY="$(display)" XDG_CONFIG_HOME="$RUN/cfg" \
+  env -u DISPLAY WAYLAND_DISPLAY="$(display)" XDG_CONFIG_HOME="$RUN/cfg" XDG_DATA_HOME="$RUN/data" \
     nohup target/debug/luneodeck-editor >"$RUN/editor.log" 2>&1 &
   echo $! >"$RUN/editor.pid"
   sleep 2.5
@@ -34,22 +35,27 @@ case "${1:-}" in
     fi
     cargo build -q -p luneodeckd -p luneodeck-editor
     cargo build -q --release --manifest-path tools/vclick/Cargo.toml
-    rm -rf "$RUN/cfg" && mkdir -p "$RUN/cfg"
+    rm -rf "$RUN/cfg" "$RUN/data" && mkdir -p "$RUN/cfg" "$RUN/data"
     [[ -d "${XDG_CONFIG_HOME:-$HOME/.config}/luneodeck" ]] && cp -r "${XDG_CONFIG_HOME:-$HOME/.config}/luneodeck" "$RUN/cfg/"
     printf 'output HEADLESS-1 resolution %sx%s\ndefault_border none\n' "$W" "$H" >"$RUN/sway.conf"
-    before=$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' || true)
+    rm -f "$RUN/display"
     env -u DISPLAY -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
       nohup sway -c "$RUN/sway.conf" >"$RUN/sway.log" 2>&1 &
     echo $! >"$RUN/sway.pid"
-    sleep 2
-    new=$(comm -13 <(echo "$before" | sort) <(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | sort) | head -1)
-    [[ -n $new ]] || { echo "gui-test: sway did not start, see $RUN/sway.log" >&2; exit 1; }
-    echo "$new" >"$RUN/display"
-    XDG_CONFIG_HOME="$RUN/cfg" LUNEODECK_FAKE_DEVICE=1 nohup target/debug/luneodeckd >"$RUN/daemon.log" 2>&1 &
+    # Ask this sway (by its pid-bound IPC socket) which display it serves:
+    # other compositors may start at the same time.
+    ipc="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$(cat "$RUN/sway.pid").sock"
+    for _ in $(seq 50); do [[ -S $ipc ]] && break; sleep 0.1; done
+    [[ -S $ipc ]] || { echo "gui-test: sway did not start, see $RUN/sway.log" >&2; exit 1; }
+    swaymsg -s "$ipc" exec "printf %s \"\$WAYLAND_DISPLAY\" > '$RUN/display.new'" >/dev/null
+    for _ in $(seq 50); do [[ -s $RUN/display.new ]] && break; sleep 0.1; done
+    mv "$RUN/display.new" "$RUN/display"
+    new=$(cat "$RUN/display")
+    XDG_CONFIG_HOME="$RUN/cfg" XDG_DATA_HOME="$RUN/data" LUNEODECK_FAKE_DEVICE=1 nohup target/debug/luneodeckd >"$RUN/daemon.log" 2>&1 &
     echo $! >"$RUN/daemon.pid"
     sleep 2
     editor
-    echo "gui-test: running on $new (config copy: $RUN/cfg)"
+    echo "gui-test: running on $new (config copy: $RUN/cfg, data: $RUN/data)"
     ;;
   restart)
     cargo build -q -p luneodeck-editor

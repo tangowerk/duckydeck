@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=luneodeck editor
+GenericName=Stream Deck editor
+Comment=Set up the keys, dials and profiles of your Stream Deck
+Exec=luneodeck-editor
+Icon=input-gaming
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=stream deck;elgato;keys;dials;macro;
+StartupWMClass=luneodeck-editor
