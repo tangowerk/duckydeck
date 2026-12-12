@@ -344,15 +344,19 @@ pub struct Store {
     pub all: Loaded,
     /// What the connected model uses, see [`Loaded::for_model`].
     pub current: Loaded,
+    /// Why the files on disk do not load, while they do not.
+    pub error: Option<String>,
 }
 
 impl Store {
     /// Loads `dir`; on error falls back to the built-in defaults.
     pub fn open(dir: PathBuf, runner: &dyn CommandRunner) -> Result<Self, ConfigError> {
+        let mut error = None;
         let all = match Loaded::load(&dir) {
             Ok(loaded) => loaded,
             Err(e) => {
                 notify_error(runner, &e);
+                error = Some(e.to_string());
                 Loaded {
                     config: Config::default(),
                     profiles: Profile::defaults()?,
@@ -366,6 +370,7 @@ impl Store {
             model,
             all,
             current,
+            error,
         })
     }
 
@@ -390,14 +395,19 @@ impl Store {
     /// Returns whether the configuration changed.
     pub fn reload(&mut self, runner: &dyn CommandRunner) -> bool {
         match Loaded::load(&self.dir) {
-            Ok(loaded) if loaded == self.all => false,
+            Ok(loaded) if loaded == self.all => {
+                self.error = None;
+                false
+            }
             Ok(loaded) => {
+                self.error = None;
                 self.current = loaded.for_model(self.model);
                 self.all = loaded;
                 true
             }
             Err(e) => {
                 notify_error(runner, &e);
+                self.error = Some(e.to_string());
                 false
             }
         }

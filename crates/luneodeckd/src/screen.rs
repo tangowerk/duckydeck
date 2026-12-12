@@ -318,6 +318,46 @@ impl Screen {
         luneodeck_core::library::items(&self.catalog, &self.unavailable, &scripts)
     }
 
+    /// The configuration for `get_config`: every profile or one.
+    pub fn config_view(
+        &self,
+        profile: Option<&str>,
+    ) -> std::result::Result<ipc::ConfigView, String> {
+        let problems = luneodeck_core::check::problems(&self.store.all, &self.catalog);
+        ipc::ConfigView::new(
+            self.store.dir(),
+            &self.store.all,
+            profile,
+            problems,
+            self.store.error.clone(),
+        )
+    }
+
+    /// Writes one slot of a profile file (`set_slot`); the caller reloads.
+    pub fn set_slot(
+        &self,
+        profile: &str,
+        at: luneodeck_core::edit::Location,
+        kind: luneodeck_core::library::Slot,
+        index: usize,
+        binding: Option<&serde_json::Value>,
+    ) -> std::result::Result<(), String> {
+        use luneodeck_core::edit;
+        let slot = edit::SlotRef {
+            at,
+            kind: match kind {
+                luneodeck_core::library::Slot::Key => edit::Kind::Key,
+                luneodeck_core::library::Slot::Dial => edit::Kind::Dial,
+            },
+            index,
+        };
+        edit::apply(self.store.dir(), profile, &self.catalog, |src| {
+            edit::set(src, &slot, binding)
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
     /// Renders a page or folder of any profile into `dir`, replacing the
     /// previous preview.
     pub fn preview(
@@ -385,7 +425,9 @@ impl Screen {
             | ipc::Command::Subscribe
             | ipc::Command::Reload
             | ipc::Command::ListActions
-            | ipc::Command::Preview { .. } => {
+            | ipc::Command::Preview { .. }
+            | ipc::Command::GetConfig { .. }
+            | ipc::Command::SetSlot { .. } => {
                 return Ok(());
             }
             ipc::Command::Learn => {

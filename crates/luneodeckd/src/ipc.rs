@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use luneodeck_core::ipc::{Command, Event, Request, Response, VERSION};
+use luneodeck_core::ipc::{Command, Event, MIN_VERSION, Request, Response, VERSION};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -60,7 +60,7 @@ async fn client(
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
         let req = match serde_json::from_str::<Request>(&line) {
-            Ok(r) if r.v == VERSION => r,
+            Ok(r) if (MIN_VERSION..=VERSION).contains(&r.v) => r,
             Ok(r) => {
                 send(
                     &mut write,

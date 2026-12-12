@@ -286,6 +286,41 @@ async fn main() -> Result<()> {
                     config_changed(&painter, deck.as_ref(), &events);
                 }
             }
+            DeckEvent::Ipc(
+                luneodeck_core::ipc::Command::SetSlot {
+                    profile,
+                    page,
+                    folder,
+                    kind,
+                    index,
+                    binding,
+                },
+                reply,
+            ) => {
+                let at = match folder {
+                    Some(f) => luneodeck_core::edit::Location::Folder(f),
+                    None => luneodeck_core::edit::Location::Page(page.unwrap_or(1)),
+                };
+                let resp = match painter.set_slot(&profile, at, kind, index, binding.as_ref()) {
+                    Ok(()) => {
+                        // Now, not when the watcher sees the file: the answer
+                        // and the next `get_config` show the new slot.
+                        let changed = painter.reload_config(&runner);
+                        if changed
+                            && let Some(d) = deck.as_mut()
+                            && let Err(e) = painter.draw(d)
+                        {
+                            tracing::warn!(error = %e, "redraw after set_slot failed");
+                        }
+                        if changed {
+                            config_changed(&painter, deck.as_ref(), &events);
+                        }
+                        luneodeck_core::ipc::Response::ok(painter.status(deck.as_ref()))
+                    }
+                    Err(e) => luneodeck_core::ipc::Response::error(e),
+                };
+                let _ = reply.send(resp);
+            }
             DeckEvent::Ipc(cmd, reply) => {
                 let resp = match painter.command(deck.as_mut(), &cmd) {
                     Ok(()) => {
@@ -307,6 +342,12 @@ async fn main() -> Result<()> {
                                     r = luneodeck_core::ipc::Response::error(format!("{e:#}"))
                                 }
                             },
+                            luneodeck_core::ipc::Command::GetConfig { profile } => {
+                                match painter.config_view(profile.as_deref()) {
+                                    Ok(c) => r.config = Some(c),
+                                    Err(e) => r = luneodeck_core::ipc::Response::error(e),
+                                }
+                            }
                             _ => {}
                         }
                         r
