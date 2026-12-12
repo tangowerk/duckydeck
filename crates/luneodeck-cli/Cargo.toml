@@ -1,0 +1,17 @@
+[package]
+name = "luneodeck-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+luneodeck-core.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "luneodeck"
+path = "src/main.rs"

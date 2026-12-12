@@ -1,12 +1,28 @@
 # Maintainer: tangowerk <254331885+tangowerk@users.noreply.github.com>
-pkgname=duckydeck
+pkgname=luneodeck
 pkgver=0.1.7
 pkgrel=1
-pkgdesc='Elgato Stream Deck + integration for Omarchy'
+pkgdesc='Elgato Stream Deck daemon for Linux desktops'
 arch=('x86_64')
-url='https://github.com/tangowerk/duckydeck'
+url='https://github.com/tangowerk/luneodeck'
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'systemd-libs' 'hyprland' 'libpulse' 'fontconfig')
+depends=('gcc-libs' 'glibc' 'systemd-libs' 'libpulse' 'wireplumber' 'fontconfig' 'libnotify')
+optdepends=('hyprland: window and workspace actions'
+            'brightnessctl: brightness dial and keyboard backlight key'
+            'bluez-utils: Bluetooth key'
+            'power-profiles-daemon: power profile keys'
+            'grim: screenshot, OCR and QR keys'
+            'slurp: region selection for capture keys'
+            'wl-clipboard: capture results to the clipboard'
+            'tesseract: OCR key'
+            'zbar: QR code key'
+            'hyprpicker: color picker key'
+            'xdg-utils: browser and files keys'
+            'xdg-terminal-exec: terminal key'
+            'gtk3: app launcher keys (gtk-launch)')
+# Takes over duckydeck, luneodeck's former name; the config is copied on first start.
+replaces=('duckydeck')
+conflicts=('duckydeck')
 makedepends=('cargo')
 # LTO from makepkg.conf breaks linking the bundled hidapi C library.
 options=('!lto')
@@ -24,7 +40,7 @@ build() {
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   # Keep the builder's home and build directory out of the binaries.
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home/user --remap-path-prefix=$srcdir=/build"
-  cargo build --frozen --release -p duckydeckd -p duckydeck-cli
+  cargo build --frozen --release -p luneodeckd -p luneodeck-cli
 }
 
 check() {
@@ -35,15 +51,14 @@ check() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 target/release/duckydeckd target/release/duckydeck -t "$pkgdir/usr/bin/"
-  install -Dm644 packaging/70-duckydeck.rules -t "$pkgdir/usr/lib/udev/rules.d/"
-  install -Dm644 packaging/duckydeck.service -t "$pkgdir/usr/lib/systemd/user/"
+  install -Dm755 target/release/luneodeckd target/release/luneodeck -t "$pkgdir/usr/bin/"
+  install -Dm644 packaging/70-luneodeck.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+  install -Dm644 packaging/luneodeck.service -t "$pkgdir/usr/lib/systemd/user/"
   # Enabled for every user; starts with the next graphical session.
   install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
-  ln -s ../duckydeck.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/duckydeck.service"
-  install -d "$pkgdir/usr/share/duckydeck/shell-plugins"
-  cp -r --no-preserve=ownership shell-plugins/duckydeck.widget shell-plugins/duckydeck.editor "$pkgdir/usr/share/duckydeck/shell-plugins/"
+  ln -s ../luneodeck.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/luneodeck.service"
   install -Dm644 examples/profiles/*.toml -t "$pkgdir/usr/share/doc/$pkgname/examples/"
+  install -Dm644 examples/themes/*.toml -t "$pkgdir/usr/share/doc/$pkgname/examples/themes/"
   install -Dm755 examples/scripts/* -t "$pkgdir/usr/share/doc/$pkgname/examples/scripts/"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/duckydeck-core", "crates/duckydeckd", "crates/duckydeck-cli"]
+members = ["crates/luneodeck-core", "crates/luneodeckd", "crates/luneodeck-cli"]
 
 [workspace.package]
 version = "0.1.7"
 edition = "2024"
 
 [workspace.dependencies]
-duckydeck-core = { path = "crates/duckydeck-core" }
+luneodeck-core = { path = "crates/luneodeck-core" }
 anyhow = "1"
 regex-lite = "0.1"
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }

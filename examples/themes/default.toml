@@ -1,0 +1,9 @@
+# luneodeck theme: copy to ~/.config/luneodeck/theme.toml and adjust.
+# Only background and foreground are required; the rest is derived.
+mode = "dark"
+background = "#121212"
+lighter_background = "#1e1e1e"
+foreground = "#bebebe"
+muted = "#5c5c5c"
+accent = "#e68e0d"
+red = "#d35f5f"

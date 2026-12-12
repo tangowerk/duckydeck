@@ -1,0 +1,7 @@
+mode = "dark"
+background = "#17120f"
+lighter_background = "#241c17"
+foreground = "#eadbcc"
+muted = "#6e5d50"
+accent = "#ff8a3d"
+red = "#e5534b"

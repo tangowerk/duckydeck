@@ -1,17 +1,21 @@
 # Built-in command actions: "run a command + show an icon".
-# Schema: docs/spec/actions.md. Every entry is checked by the catalog test
-# (icons exist, omarchy routes exist, placeholders complete).
+# Every entry is checked by the catalog test (icons exist, placeholders
+# complete, programs named).
 #
 # Placeholders like "{mode}" are filled from the binding's `args` (falling
-# back to `defaults`) and always stay inside their own argument.
+# back to `defaults`) and always stay inside their own argument. Shell
+# snippets get them as positional parameters ($1 …), never spliced into the
+# script text.
 # `choices` lists the allowed values of a placeholder (checked, and offered
 # as a selection in the editor).
+# An action is offered only if every program of `requires` (default: the
+# program of `run`) is on PATH; `dispatch` entries only under Hyprland.
 
 # ── System ────────────────────────────────────────────────────────────
 [system.lock]
 label = "Lock"
 icon  = "lock"
-run   = ["omarchy", "system", "lock"]
+run   = ["loginctl", "lock-session", "auto"]
 
 [system.suspend]
 label = "Suspend"
@@ -21,192 +25,109 @@ run   = ["systemctl", "suspend"]
 [system.reboot]
 label   = "Reboot"
 icon    = "reboot"
-run     = ["omarchy", "system", "reboot"]
+run     = ["systemctl", "reboot"]
 confirm = "long-press"
 
 [system.shutdown]
 label   = "Power off"
 icon    = "power"
-run     = ["omarchy", "system", "shutdown"]
+run     = ["systemctl", "poweroff"]
 confirm = "long-press"
 
 [system.logout]
 label   = "Log out"
 icon    = "logout"
-run     = ["omarchy", "system", "logout"]
+run     = ["loginctl", "terminate-session", "auto"]
 confirm = "long-press"
 
-[system.menu]
-label = "Menu"
-icon  = "omarchy-menu"
-run   = ["omarchy", "menu", "toggle"]
-
-[system.theme]
-label = "Theme"
-icon  = "theme"
-run   = ["omarchy", "theme", "switcher"]
-
-[system.wallpaper]
-label = "Wallpaper"
-icon  = "wallpaper"
-run   = ["omarchy", "theme", "bg", "next"]
-
-[system.nightlight]
-label = "Night light"
-icon  = { on = "nightlight", off = "nightlight-off" }
-run   = ["omarchy", "toggle", "nightlight"]
-# hyprsunset has no change event: checked at startup and after each press.
-state = { command = ["omarchy", "toggle", "nightlight", "--status"], json = "enabled" }
-
-[system.idle]
-label = "Stay awake"
-icon  = { on = "idle-inhibit", off = "idle-inhibit-off" }
-run   = ["omarchy", "toggle", "idle"]
-state = { file = "~/.local/state/omarchy/indicators/stay-awake" }
-
-[system.dnd]
-label = "Silence"
-icon  = { on = "dnd", off = "notifications" }
-run   = ["omarchy", "toggle", "notification", "silencing"]
-state = { file = "~/.local/state/omarchy/notifications.json", json = "dnd" }
-
-# No omarchy route; the shell's own IPC target.
-[system.dismiss_notifications]
-label = "Dismiss"
-icon  = "notifications-dismiss"
-run   = ["omarchy-shell", "notifications", "dismissAll"]
-
-# Shell panels (audio, Bluetooth, Wi-Fi …) are toggled via the shell's own IPC.
-[system.panel]
-label    = "Panel"
-icon     = "shell-panel"
-run      = ["omarchy-shell", "shell", "toggle", "{panel}", "{}"]
-defaults = { panel = "omarchy.audio" }
-choices  = { panel = ["omarchy.audio", "omarchy.bluetooth", "omarchy.network", "omarchy.power"] }
-choice_icons = { panel = { "omarchy.audio" = "volume", "omarchy.bluetooth" = "bluetooth", "omarchy.network" = "wifi", "omarchy.power" = "battery" } }
-
 [system.bluetooth]
-label = "Bluetooth"
-icon  = { on = "bluetooth", off = "bluetooth-off" }
-run   = ["omarchy", "bluetooth", "power", "toggle"]
-# No change event; the exit code of `is-on` is the state.
-state = { command = ["omarchy", "bluetooth", "power", "is-on"], refresh = ["bluetooth"] }
-text  = { builtin = "bluetooth-device", refresh = ["bluetooth"] }
+label    = "Bluetooth"
+icon     = { on = "bluetooth", off = "bluetooth-off" }
+run      = ["sh", "-c", "if bluetoothctl show | grep -q 'Powered: yes'; then bluetoothctl power off; else bluetoothctl power on; fi"]
+requires = ["bluetoothctl"]
+# No change event; the exit code is the state.
+state    = { command = ["sh", "-c", "bluetoothctl show | grep -q 'Powered: yes'"], refresh = ["bluetooth"] }
+text     = { builtin = "bluetooth-device", refresh = ["bluetooth"] }
 
 [system.power_profile]
 label    = "Power profile"
 icon     = "power-profile"
-run      = ["omarchy", "powerprofiles", "set", "autodetect", "{profile}"]
+run      = ["powerprofilesctl", "set", "{profile}"]
 defaults = { profile = "balanced" }
 choices  = { profile = ["power-saver", "balanced", "performance"] }
 choice_icons = { profile = { "power-saver" = "power-saver", "balanced" = "power-profile", "performance" = "power-performance" } }
-# No omarchy getter for the active profile; the key lights up when active.
+# The key lights up when its profile is active.
 text     = { command = ["powerprofilesctl", "get"], refresh = ["power-profile"], active = "profile" }
 
-[system.touchpad]
-label = "Touchpad"
-icon  = "touchpad"
-run   = ["omarchy", "toggle", "touchpad", "toggle"]
-
 [system.keyboard_backlight]
-label = "Key light"
-icon  = "keyboard-backlight"
-run   = ["omarchy", "brightness", "keyboard", "cycle"]
+label    = "Key light"
+icon     = "keyboard-backlight"
+# Next step, after the highest back to off.
+run      = ["sh", "-c", "set -- $(brightnessctl -m -d '*::kbd_backlight' | cut -d, -f3,5 | tr , ' '); if [ \"$1\" -ge \"$2\" ]; then n=0; else n=$(($1 + 1)); fi; brightnessctl -q -d '*::kbd_backlight' set \"$n\""]
+requires = ["brightnessctl"]
 # sysfs has no change event: read at startup and after each press.
-text  = { builtin = "keyboard-backlight" }
-
-[system.reminder]
-label    = "Reminder"
-icon     = "reminder"
-run      = ["omarchy", "reminder", "{minutes}"]
-defaults = { minutes = "10" }
-# Due time of the next reminder; read again when it is due and whenever a
-# reminder timer is created or removed (also outside DuckyDeck).
-text     = { builtin = "reminder", refresh = ["reminder"] }
-
-[system.agent]
-label = "Agent"
-icon  = "agent"
-run   = ["omarchy", "agent"]
+text     = { builtin = "keyboard-backlight" }
 
 [media.output_switch]
-label = "Output"
-icon  = "audio-output-switch"
-run   = ["omarchy", "audio", "output", "switch"]
-text  = { builtin = "audio-output", refresh = ["audio"] }
-
-[media.source_switch]
-label    = "Source"
-icon     = "media-source-switch"
-run      = ["omarchy", "audio", "source", "switch", "{dir}"]
-defaults = { dir = "next" }
-choices  = { dir = ["next", "previous"] }
-# The shell picks the active player; its IPC reports which one.
-text     = { command = ["omarchy-shell", "media", "status"], json = "identity", refresh = ["media"] }
+label    = "Output"
+icon     = "audio-output-switch"
+# Next sink after the default one, wrapping around.
+run      = ["sh", "-c", "c=$(pactl get-default-sink); n=$(pactl list short sinks | awk -v c=\"$c\" '{ s[NR] = $2; if ($2 == c) i = NR } END { if (NR) print s[i % NR + 1] }'); [ -n \"$n\" ] && pactl set-default-sink \"$n\""]
+requires = ["pactl"]
+text     = { builtin = "audio-output", refresh = ["audio"] }
 
 # ── Capture ───────────────────────────────────────────────────────────
+# Saved to the pictures folder and copied to the clipboard.
 [capture.screenshot]
 label    = "Screenshot"
 icon     = "screenshot-region"
-run      = ["omarchy", "capture", "screenshot", "{mode}"]
-defaults = { mode = "smart" }
-choices  = { mode = ["smart", "region", "windows", "fullscreen"] }
+run      = ["sh", "-c", "d=$(xdg-user-dir PICTURES 2>/dev/null) || d=$HOME; f=\"$d/screenshot-$(date +%Y%m%d-%H%M%S).png\"; if [ \"$1\" = region ]; then g=$(slurp) || exit 0; grim -g \"$g\" \"$f\"; else grim \"$f\"; fi && wl-copy < \"$f\" && notify-send -a luneodeck -i \"$f\" Screenshot \"$f\"", "luneodeck", "{mode}"]
+requires = ["grim", "slurp", "wl-copy"]
+defaults = { mode = "region" }
+choices  = { mode = ["region", "fullscreen"] }
 
-# The script toggles itself and writes the file while recording; its mtime
-# is the start time. `opts` passes one script option instead of the default
-# "--fullscreen" (e.g. "--with-microphone-audio" records a picked region).
-[capture.screenrecording]
-label    = "Record"
-icon     = { on = "record-stop", off = "record" }
-run      = ["omarchy", "capture", "screenrecording", "{opts}"]
-defaults = { opts = "--fullscreen" }
-state    = { file = "/tmp/omarchy-screenrecord-filename", elapsed = true, alert = true }
-
-# Fullscreen with system sound; `opts` takes only one option, hence its own entry.
-[capture.screenrecording_audio]
-label = "Rec+Audio"
-icon  = { on = "record-stop", off = "record" }
-run   = ["omarchy", "capture", "screenrecording", "--fullscreen", "--with-desktop-audio"]
-state = { file = "/tmp/omarchy-screenrecord-filename", elapsed = true, alert = true }
-
-# Same as Omarchy's Super+Print binding (no omarchy route).
 [capture.color_picker]
 label = "Color"
 icon  = "color-picker"
 run   = ["hyprpicker", "-a"]
 
+# Text of a picked region to the clipboard.
 [capture.ocr]
-label = "OCR"
-icon  = "ocr"
-run   = ["omarchy", "capture", "text"]
+label    = "OCR"
+icon     = "ocr"
+run      = ["sh", "-c", "g=$(slurp) || exit 0; grim -g \"$g\" - | tesseract - - 2>/dev/null | wl-copy && notify-send -a luneodeck OCR 'Text copied'"]
+requires = ["grim", "slurp", "tesseract", "wl-copy"]
 
+# A QR code in a picked region to the clipboard.
 [capture.qr]
-label = "QR code"
-icon  = "qr"
-run   = ["omarchy", "capture", "qr"]
+label    = "QR code"
+icon     = "qr"
+run      = ["sh", "-c", "g=$(slurp) || exit 0; grim -g \"$g\" - | zbarimg -q --raw - | wl-copy && notify-send -a luneodeck 'QR code' 'Copied'"]
+requires = ["grim", "slurp", "zbarimg", "wl-copy"]
 
 # ── Launcher ──────────────────────────────────────────────────────────
 [launcher.terminal]
 label = "Terminal"
 icon  = "terminal"
-run   = ["omarchy", "launch", "terminal"]
+run   = ["xdg-terminal-exec"]
 
 [launcher.browser]
-label = "Browser"
-icon  = "browser"
-run   = ["omarchy", "launch", "browser"]
+label    = "Browser"
+icon     = "browser"
+run      = ["sh", "-c", "b=$(xdg-settings get default-web-browser) && exec gtk-launch \"$b\""]
+requires = ["xdg-settings", "gtk-launch"]
 
 [launcher.files]
-label = "Files"
-icon  = "files"
-run   = ["omarchy", "launch", "nautilus"]
+label    = "Files"
+icon     = "files"
+run      = ["sh", "-c", "exec xdg-open \"$HOME\""]
+requires = ["xdg-open"]
 
-# Any installed app by desktop-entry id (`app = "org.gnome.Calculator"`),
-# started like the Omarchy app launcher does.
+# Any installed app by desktop-entry id (`app = "org.gnome.Calculator"`).
 [launcher.app]
 label = "App"
 icon  = "generic-app"
-run   = ["uwsm-app", "--", "gtk-launch", "{app}.desktop"]
+run   = ["gtk-launch", "{app}.desktop"]
 
 # ── Window management ─────────────────────────────────────────────────
 # `dispatch` entries are Hyprland Lua dispatchers sent over the IPC socket.
@@ -261,31 +182,6 @@ label    = "Scratchpad"
 icon     = "scratchpad"
 dispatch = 'hl.dsp.workspace.toggle_special("scratchpad")'
 
-[window.tiled_fullscreen]
-label = "Tiled full"
-icon  = "fullscreen"
-run   = ["omarchy", "hyprland", "window", "tiled", "fullscreen", "toggle"]
-
-[window.pop]
-label = "Pop out"
-icon  = "pop-out"
-run   = ["omarchy", "hyprland", "window", "pop"]
-
-[window.transparency]
-label = "Opacity"
-icon  = "transparency"
-run   = ["omarchy", "hyprland", "window", "transparency", "toggle"]
-
-[window.gaps]
-label = "Gaps"
-icon  = "gaps-toggle"
-run   = ["omarchy", "hyprland", "window", "gaps", "toggle"]
-
-[window.layout]
-label = "Layout"
-icon  = "layout-toggle"
-run   = ["omarchy", "hyprland", "workspace", "layout", "toggle"]
-
 [window.move]
 label    = "Move"
 icon     = "move-window"
@@ -299,22 +195,6 @@ icon     = "move-to-monitor"
 dispatch = 'hl.dsp.window.move({ monitor = "{monitor}" })'
 defaults = { monitor = "+1" }
 
-[window.monitor_internal]
-label    = "Laptop"
-icon     = "monitor"
-run      = ["omarchy", "hyprland", "monitor", "internal", "{mode}"]
-defaults = { mode = "toggle" }
-choices  = { mode = ["on", "off", "toggle", "recover"] }
-
-[window.monitor_mirror]
-label    = "Mirror"
-icon     = "monitor-mirror"
-run      = ["omarchy", "hyprland", "monitor", "internal", "mirror", "{mode}"]
-defaults = { mode = "toggle" }
-choices  = { mode = ["on", "off", "toggle", "recover"] }
-
-# Any Hyprland dispatcher, e.g. expr = 'hl.dsp.window.move({ monitor = "+1" })'.
-# The profile value must start with `hl.dsp.` and be a single line.
 [window.dispatch]
 label    = "Dispatch"
 icon     = "dispatch"

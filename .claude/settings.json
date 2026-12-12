@@ -2,7 +2,6 @@
   "permissions": {
     "allow": [
       "Bash(scripts/check.sh:*)",
-      "Bash(scripts/gen-omarchy-reference.sh:*)",
       "Bash(scripts/fetch-icons.sh:*)",
       "Bash(cargo build:*)",
       "Bash(cargo check:*)",
@@ -18,13 +17,11 @@
       "Bash(git add:*)",
       "Bash(git restore:*)",
       "Bash(lsusb:*)",
-      "Bash(omarchy commands:*)",
-      "Bash(omarchy-shell shell rescanPlugins)",
-      "Bash(journalctl --user -u duckydeck:*)",
-      "Bash(systemctl --user status duckydeck:*)",
-      "Bash(systemctl --user stop duckydeck)",
-      "Bash(systemctl --user start duckydeck)",
-      "Bash(systemctl --user restart duckydeck)"
+      "Bash(journalctl --user -u luneodeck:*)",
+      "Bash(systemctl --user status luneodeck:*)",
+      "Bash(systemctl --user stop luneodeck)",
+      "Bash(systemctl --user start luneodeck)",
+      "Bash(systemctl --user restart luneodeck)"
     ],
     "deny": [
       "Edit(/usr/share/omarchy/**)"

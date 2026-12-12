@@ -1,4 +1,4 @@
-# Icon mapping: duckydeck name = "tabler name", grouped by category.
+# Icon mapping: luneodeck name = "tabler name", grouped by category.
 # `scripts/fetch-icons.sh` copies each entry to icons/<category>/<name>.svg.
 # Custom icons (no Tabler motif) live in icons/custom/ and are listed under
 # [custom] with an empty value; the script leaves them alone.
@@ -320,5 +320,4 @@ heart-handshake = "heart-handshake"
 confetti = "confetti"
 
 [custom]
-omarchy-menu = ""
 play-pause = ""

@@ -1,0 +1,13 @@
+[Unit]
+Description=luneodeck – Elgato Stream Deck daemon
+Documentation=https://github.com/tangowerk/luneodeck
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/luneodeckd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

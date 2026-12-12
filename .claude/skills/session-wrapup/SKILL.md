@@ -1,6 +1,6 @@
 ---
 name: session-wrapup
-description: End-of-session routine for DuckyDeck. Use when a milestone step is finished, the user says the session is done/"wrap up"/"Feierabend", or before suggesting /clear. Runs the full check, updates PROGRESS.md and proposes commits.
+description: End-of-session routine for luneodeck. Use when a milestone step is finished, the user says the session is done/"wrap up"/"Feierabend", or before suggesting /clear. Runs the full check, updates PROGRESS.md and proposes commits.
 ---
 
 # Session Wrap-up
@@ -17,7 +17,7 @@ Run these steps in order. Keep output short.
    - Technical pitfalls go to `CLAUDE.md` → `Stolpersteine`, not into PROGRESS.md.
    - If the project status changed, update it in `~/Projekte.md`.
 
-3. **Spec drift:** New decisions go to `SPEC.md` → `Entscheidungen` (dated, with reason). If a decision changed behaviour described in `docs/spec/*.md`, update that file (only the affected lines). If new Omarchy routes/APIs were used, make sure `scripts/gen-omarchy-reference.sh` covers them.
+3. **Spec drift:** New decisions go to `SPEC.md` → `Entscheidungen` (dated, with reason). If a decision changed behaviour described in `docs/spec/*.md`, update that file (only the affected lines).
 
 4. **Commit proposal:** show `git status --short` and a one-line English commit message (conventional style, e.g. `feat(daemon): hotplug detection`). Commit only if the user agrees.
 

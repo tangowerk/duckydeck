@@ -25,7 +25,7 @@ jobs:
         run: |
           pkgver=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
           git config --global --add safe.directory "$PWD"
-          git archive --prefix="duckydeck-$pkgver/" -o "packaging/duckydeck-$pkgver.tar.gz" HEAD
+          git archive --prefix="luneodeck-$pkgver/" -o "packaging/luneodeck-$pkgver.tar.gz" HEAD
       # makepkg refuses to run as root.
       - name: Build
         run: |
@@ -39,4 +39,4 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            $(ls packaging/duckydeck-*.pkg.tar.zst | grep -v -- -debug-)
+            $(ls packaging/luneodeck-*.pkg.tar.zst | grep -v -- -debug-)

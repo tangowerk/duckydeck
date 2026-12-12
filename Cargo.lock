@@ -195,54 +195,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
-name = "duckydeck-cli"
-version = "0.1.7"
-dependencies = [
- "anyhow",
- "duckydeck-core",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "duckydeck-core"
-version = "0.1.7"
-dependencies = [
- "anyhow",
- "cosmic-text",
- "image",
- "insta",
- "regex-lite",
- "resvg",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "toml",
- "toml_edit",
- "tracing",
-]
-
-[[package]]
-name = "duckydeckd"
-version = "0.1.7"
-dependencies = [
- "anyhow",
- "duckydeck-core",
- "elgato-streamdeck",
- "image",
- "inotify",
- "serde",
- "serde_json",
- "tokio",
- "tokio-stream",
- "tracing",
- "tracing-subscriber",
- "udev",
- "zbus",
-]
-
-[[package]]
 name = "elgato-streamdeck"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -659,6 +611,54 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "luneodeck-cli"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "luneodeck-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "luneodeck-core"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "cosmic-text",
+ "image",
+ "insta",
+ "regex-lite",
+ "resvg",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "tracing",
+]
+
+[[package]]
+name = "luneodeckd"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "elgato-streamdeck",
+ "image",
+ "inotify",
+ "luneodeck-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+ "tracing-subscriber",
+ "udev",
+ "zbus",
+]
 
 [[package]]
 name = "matchers"
