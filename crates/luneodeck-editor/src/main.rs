@@ -215,6 +215,22 @@ fn wire(ui: &Editor, app: &Shared) {
         anyhow::ensure!(fits, "that action does not fit here");
         a.state.assign_to(kind, to.unsigned_abs() as usize, &id)
     });
+    on!(on_save_profile, |a, name, class, title| {
+        a.state.rename_profile(&name)?;
+        a.state.set_match(&class, &title)
+    });
+    on!(on_delete_profile, |a| a.state.delete_profile());
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_create_profile(move |name, copy| {
+            act(&w, &app, |a| a.state.create_profile(&name, copy));
+            if let Some(ui) = w.upgrade()
+                && !app.borrow().message.1
+            {
+                ui.set_new_name(SharedString::new());
+            }
+        });
+    }
     {
         let (w, app) = (w.clone(), app.clone());
         ui.on_shortcut(move |text, shift| {
@@ -291,6 +307,11 @@ fn refresh(ui: &Editor, app: &Shared) {
         ui.set_in_folder(matches!(s.at, Location::Folder(_)));
         ui.set_can_undo(s.can_undo());
         ui.set_can_redo(s.can_redo());
+        ui.set_profile_name(p.map(|p| p.name.clone()).unwrap_or_default().into());
+        ui.set_profile_builtin(luneodeck_core::config::builtin(&s.profile).is_some());
+        let (class, title) = s.window_match();
+        ui.set_match_class(class.into());
+        ui.set_match_title(title.into());
 
         let model = p.map(|p| p.device).unwrap_or_default();
         ui.set_columns(to_i32(model.columns()));
@@ -356,14 +377,7 @@ fn refresh(ui: &Editor, app: &Shared) {
                 .params
                 .iter()
                 .filter(|p| p.kind != luneodeck_core::library::ParamKind::List)
-                .map(|p| ParamData {
-                    name: p.name.clone().into(),
-                    value: state::arg_text(b, &p.name).into(),
-                    hint: state::default_text(p.default.as_ref()).into(),
-                    choices: ModelRc::new(VecModel::from(
-                        p.choices.iter().map(SharedString::from).collect::<Vec<_>>(),
-                    )),
-                })
+                .map(|p| param_data(s, b, p))
                 .collect(),
             _ => Vec::new(),
         };
@@ -373,6 +387,37 @@ fn refresh(ui: &Editor, app: &Shared) {
         refresh_rows(ui, &a);
     }
     request_preview(ui, app);
+}
+
+/// A parameter row of the inspector: text field, or list of the values
+/// it can take.
+fn param_data(
+    s: &State,
+    b: &luneodeck_core::config::Binding,
+    p: &luneodeck_core::library::Param,
+) -> ParamData {
+    let value = state::arg_text(b, &p.name);
+    let hint = state::default_text(p.default.as_ref());
+    let options = s.options(p);
+    let opts = options.as_deref().unwrap_or_default();
+    let shown = if value.is_empty() { &hint } else { &value };
+    let index = opts.iter().position(|(v, _)| v == shown);
+    let strings = |f: fn(&(String, String)) -> &String| {
+        ModelRc::new(VecModel::from(
+            opts.iter()
+                .map(|o| SharedString::from(f(o).as_str()))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    ParamData {
+        name: p.name.clone().into(),
+        labels: strings(|o| &o.1),
+        values: strings(|o| &o.0),
+        list: options.is_some(),
+        index: index.map_or(-1, to_i32),
+        value: value.into(),
+        hint: hint.into(),
+    }
 }
 
 fn refresh_rows(ui: &Editor, a: &App) {

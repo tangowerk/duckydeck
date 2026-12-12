@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use luneodeck_core::apps::{self, App};
 use luneodeck_core::catalog::Catalog;
 use luneodeck_core::config::{self, Binding, Loaded, Page, Profile};
 use luneodeck_core::edit::{self, EditError, Kind, Location, SlotRef};
-use luneodeck_core::library::{self, Item, ParamKind, Slot};
+use luneodeck_core::library::{self, Item, Param, ParamKind, Slot};
 use luneodeck_core::script;
 
 pub struct State {
@@ -30,15 +31,17 @@ pub struct State {
     undone: usize,
     /// Copied binding (Ctrl+C) or cut slot (Ctrl+X) for pasting.
     pub clip: Option<Clip>,
+    /// Installed apps, for `app` parameters.
+    pub apps: Vec<App>,
 }
 
-/// One change to a profile file: its content before (`None`: there was no
-/// file, the built-in profile applied) and after.
+/// One change to a profile file: its content before and after (`None`:
+/// no file; for a built-in profile its default applies, others are gone).
 #[derive(Debug, Clone)]
 struct Change {
     profile: String,
     before: Option<String>,
-    after: String,
+    after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +88,7 @@ impl State {
             history: Vec::new(),
             undone: 0,
             clip: None,
+            apps: apps::scan(&apps::dirs()),
         })
     }
 
@@ -216,19 +220,123 @@ impl State {
         let before = std::fs::read_to_string(&path).ok();
         edit::apply(&self.dir, &self.profile, &self.catalog, f)?;
         let after = std::fs::read_to_string(&path)?;
-        if before.as_deref() != Some(after.as_str()) {
-            let done = self.history.len() - self.undone;
-            self.history.truncate(done);
-            self.undone = 0;
-            self.history.push(Change {
-                profile: self.profile.clone(),
-                before,
-                after,
-            });
-            self.history
-                .drain(..self.history.len().saturating_sub(HISTORY));
-        }
+        self.record(self.profile.clone(), before, Some(after));
         self.reload()
+    }
+
+    /// Adds a change to the undo history (dropping undone steps).
+    fn record(&mut self, profile: String, before: Option<String>, after: Option<String>) {
+        if before == after {
+            return;
+        }
+        let done = self.history.len() - self.undone;
+        self.history.truncate(done);
+        self.undone = 0;
+        self.history.push(Change {
+            profile,
+            before,
+            after,
+        });
+        let excess = self.history.len().saturating_sub(HISTORY);
+        self.history.drain(..excess);
+    }
+
+    /// Writes or removes a profile file for undo and redo.
+    fn put_file(&self, profile: &str, content: Option<&str>) -> Result<()> {
+        match content {
+            Some(src) => {
+                edit::restore(&self.dir, profile, src)?;
+            }
+            None => match std::fs::remove_file(self.file(profile)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+        Ok(())
+    }
+
+    /// A free profile id from a name: lowercase letters, digits and `-`.
+    pub fn new_id(&self, name: &str) -> String {
+        let mut base: String = name
+            .trim()
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        while base.contains("--") {
+            base = base.replace("--", "-");
+        }
+        let base = base.trim_matches('-');
+        let base = if base.is_empty() { "profile" } else { base };
+        let taken =
+            |id: &str| self.loaded.profiles.contains_key(id) || config::builtin(id).is_some();
+        if !taken(base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|n| format!("{base}-{n}"))
+            .find(|id| !taken(id))
+            .unwrap_or_default()
+    }
+
+    /// Creates a profile named `name`, empty for the shown deck model or
+    /// as a copy of the shown profile, and shows it.
+    pub fn create_profile(&mut self, name: &str, copy: bool) -> Result<()> {
+        let id = self.new_id(name);
+        let device = self.current().map(|p| p.device).unwrap_or_default();
+        let from = copy.then(|| self.profile.clone());
+        let path = edit::create(&self.dir, &id, name.trim(), from.as_deref(), device)?;
+        let after = std::fs::read_to_string(path)?;
+        self.record(id.clone(), None, Some(after));
+        self.reload()?;
+        self.set_profile(&id);
+        Ok(())
+    }
+
+    /// Deletes the shown profile (a built-in one goes back to its default)
+    /// and shows the fallback profile.
+    pub fn delete_profile(&mut self) -> Result<()> {
+        let id = self.profile.clone();
+        let before = std::fs::read_to_string(self.file(&id)).ok();
+        edit::delete(&self.dir, &id)?;
+        self.record(id.clone(), before, None);
+        self.reload()?;
+        if !self.loaded.profiles.contains_key(&id) {
+            let fallback = self.loaded.config.profile.clone();
+            self.set_profile(&fallback);
+        }
+        Ok(())
+    }
+
+    pub fn rename_profile(&mut self, name: &str) -> Result<()> {
+        let name = name.trim().to_owned();
+        if self.current().is_some_and(|p| p.name == name) {
+            return Ok(());
+        }
+        self.change(|src| edit::set_name(src, &name))
+    }
+
+    /// Sets the window class and title regexes for the automatic switch;
+    /// empty ones are removed.
+    pub fn set_match(&mut self, class: &str, title: &str) -> Result<()> {
+        let (class, title) = (class.trim().to_owned(), title.trim().to_owned());
+        let (now_class, now_title) = self.window_match();
+        if now_class == class && now_title == title {
+            return Ok(());
+        }
+        self.change(|src| {
+            let src = edit::set_match(src, edit::MatchField::Class, &class)?;
+            edit::set_match(&src, edit::MatchField::Title, &title)
+        })
+    }
+
+    /// Window class and title regexes of the shown profile ("" = none).
+    pub fn window_match(&self) -> (String, String) {
+        let m = self.current().and_then(|p| p.matcher.as_ref());
+        (
+            m.and_then(|m| m.class.clone()).unwrap_or_default(),
+            m.and_then(|m| m.title.clone()).unwrap_or_default(),
+        )
     }
 
     pub fn can_undo(&self) -> bool {
@@ -247,15 +355,7 @@ impl State {
             .checked_sub(self.undone + 1)
             .context("nothing to undo")?;
         let c = self.history[i].clone();
-        match &c.before {
-            Some(src) => {
-                edit::restore(&self.dir, &c.profile, src)?;
-            }
-            None => match std::fs::remove_file(self.file(&c.profile)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            },
-        }
+        self.put_file(&c.profile, c.before.as_deref())?;
         self.undone += 1;
         self.after_history(&c.profile)
     }
@@ -263,14 +363,14 @@ impl State {
     pub fn redo(&mut self) -> Result<()> {
         anyhow::ensure!(self.undone > 0, "nothing to redo");
         let c = self.history[self.history.len() - self.undone].clone();
-        edit::restore(&self.dir, &c.profile, &c.after)?;
+        self.put_file(&c.profile, c.after.as_deref())?;
         self.undone -= 1;
         self.after_history(&c.profile)
     }
 
     fn after_history(&mut self, profile: &str) -> Result<()> {
         self.reload()?;
-        if self.profile != profile {
+        if self.profile != profile && self.loaded.profiles.contains_key(profile) {
             let sel = self.selected;
             self.set_profile(profile);
             self.selected = sel;
@@ -371,6 +471,25 @@ impl State {
         }
     }
 
+    /// The values a parameter can take, as (value, label), for a list in
+    /// the inspector; `None` for free text.
+    pub fn options(&self, p: &Param) -> Option<Vec<(String, String)>> {
+        let same = |v: &String| (v.clone(), v.clone());
+        Some(match p.kind {
+            ParamKind::Choice => p.choices.iter().map(same).collect(),
+            ParamKind::Folder => self.current()?.folders.keys().map(same).collect(),
+            ParamKind::Profile => self.profiles(),
+            ParamKind::App => self
+                .apps
+                .iter()
+                .map(|a| (a.id.clone(), a.name.clone()))
+                .collect(),
+            ParamKind::Text | ParamKind::Integer | ParamKind::AudioApp | ParamKind::List => {
+                return None;
+            }
+        })
+    }
+
     /// Whether a cut slot waits to be pasted.
     pub fn clip_pending(&self) -> bool {
         matches!(self.clip, Some(Clip::Cut { .. }))
@@ -428,8 +547,40 @@ impl State {
     /// Puts action `id` with its defaults on the selected slot.
     pub fn assign(&mut self, id: &str) -> Result<()> {
         let slot = self.slot_ref().context("select a key or dial first")?;
-        let binding = serde_json::json!({ "action": id });
+        let binding = self.new_binding(id)?;
         self.change(|src| edit::set(src, &slot, Some(&binding)))
+    }
+
+    /// A fresh binding of action `id`: required parameters without a
+    /// default get the first value they can take, to be changed in the
+    /// inspector.
+    fn new_binding(&self, id: &str) -> Result<serde_json::Value> {
+        let mut args = serde_json::Map::new();
+        if let Some(item) = self.item(id) {
+            for p in item
+                .params
+                .iter()
+                .filter(|p| p.default.is_none() && !p.optional)
+            {
+                let first = self
+                    .options(p)
+                    .and_then(|o| o.into_iter().next())
+                    .map(|(v, _)| v);
+                let Some(value) = first else {
+                    anyhow::bail!(
+                        "{} needs a value for `{}` that the editor cannot pick yet",
+                        item.label,
+                        p.name
+                    );
+                };
+                args.insert(p.name.clone(), serde_json::Value::String(value));
+            }
+        }
+        let mut b = serde_json::json!({ "action": id });
+        if !args.is_empty() {
+            b["args"] = serde_json::Value::Object(args);
+        }
+        Ok(b)
     }
 
     pub fn clear(&mut self) -> Result<()> {
@@ -716,6 +867,66 @@ mod tests {
         s.remove_page().unwrap();
         assert_eq!(s.current().unwrap().pages.len(), pages);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn profiles() {
+        let dir = std::env::temp_dir().join(format!("ld-editor-p-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        let start = s.profile.clone();
+        assert_eq!(s.new_id("Default"), "default-2");
+        assert_eq!(s.new_id("  Gaming / OBS "), "gaming-obs");
+        assert_eq!(s.new_id("!!"), "profile");
+
+        s.create_profile("Gaming", true).unwrap();
+        assert_eq!(s.profile, "gaming");
+        assert_eq!(s.current().unwrap().name, "Gaming");
+        let pages = s.current().unwrap().pages.len();
+        assert_eq!(pages, s.loaded.profiles[&start].pages.len());
+        s.rename_profile("Games").unwrap();
+        s.set_match("steam", "").unwrap();
+        assert_eq!(s.window_match(), ("steam".into(), String::new()));
+        assert!(s.set_match("(", "").is_err());
+
+        s.delete_profile().unwrap();
+        assert!(!s.loaded.profiles.contains_key("gaming"));
+        assert_eq!(s.profile, start);
+        // Undo the delete: the profile and its name are back.
+        s.undo().unwrap();
+        assert_eq!(s.profile, "gaming");
+        assert_eq!(s.current().unwrap().name, "Games");
+        // Undo match, rename and creation.
+        s.undo().unwrap();
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(!s.loaded.profiles.contains_key("gaming"));
+        assert_eq!(s.profile, start);
+        s.redo().unwrap();
+        assert_eq!(s.current().unwrap().name, "Gaming");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn required_params_get_a_first_value() {
+        let dir = std::env::temp_dir().join(format!("ld-editor-r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        s.apps = vec![App {
+            id: "org.example.Editor".into(),
+            name: "Editor".into(),
+            wm_class: None,
+        }];
+        let b = s.new_binding("launcher.app").unwrap();
+        assert_eq!(b["args"]["app"], "org.example.Editor");
+        s.apps.clear();
+        assert!(s.new_binding("launcher.app").is_err());
+        assert_eq!(
+            s.new_binding("system.lock").unwrap(),
+            serde_json::json!({ "action": "system.lock" })
+        );
+        // Nothing was written, so there is no directory to remove.
+        assert!(!dir.exists());
     }
 
     #[test]

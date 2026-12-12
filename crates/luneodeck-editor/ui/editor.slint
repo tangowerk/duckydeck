@@ -27,7 +27,10 @@ export struct ParamData {
     name: string,
     value: string,
     hint: string,
-    choices: [string],
+    list: bool,          // pick from `labels` instead of typing
+    labels: [string],
+    values: [string],
+    index: int,          // of the current value in `values`, -1 if none
 }
 
 // A touch area that tells taps from drags. Positions are window
@@ -142,7 +145,7 @@ export component Editor inherits Window {
 
     // Profile and page.
     in property <[string]> profile-names;
-    in property <int> profile-index;
+    in-out property <int> profile-index;
     in property <int> pages;
     in property <int> page;            // 1-based, 0 inside a folder
     in property <string> location;     // "Page 2" or "Folder media"
@@ -167,6 +170,14 @@ export component Editor inherits Window {
     in-out property <string> label-text;
     in property <string> label-hint;
     in-out property <[ParamData]> params;
+
+    // Profile tab.
+    in-out property <int> tab;         // 0 slot, 1 profile
+    in-out property <string> profile-name;
+    in-out property <string> match-class;
+    in-out property <string> match-title;
+    in-out property <string> new-name;
+    in property <bool> profile-builtin;   // delete means reset
 
     in property <string> message;
     in property <bool> message-error;
@@ -194,6 +205,9 @@ export component Editor inherits Window {
     callback escape();
     // Ctrl+key: runs it and says what it was ("" = not a shortcut).
     callback shortcut(string, bool) -> string;
+    callback save-profile(string, string, string); // name, class, title
+    callback create-profile(string, bool);         // name, copy of this one
+    callback delete-profile();
     callback drop-slot(int, int);      // slot dragged onto slot
     callback drop-action(string, int); // library action dragged onto slot
 
@@ -319,7 +333,7 @@ export component Editor inherits Window {
                     ComboBox {
                         width: 220px;
                         model: root.profile-names;
-                        current-index: root.profile-index;
+                        current-index <=> root.profile-index;
                         selected => { root.choose-profile(self.current-index); }
                     }
                     for i in root.pages: PageButton {
@@ -517,78 +531,165 @@ export component Editor inherits Window {
             VerticalLayout {
                 width: 300px;
                 spacing: 8px;
-                Text {
-                    text: root.has-selection ? "SLOT · " + root.slot-title : "SLOT";
-                    color: #999999;
-                    font-size: 11px;
-                    font-weight: 700;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Button {
+                        text: "Key / Dial";
+                        primary: root.tab == 0;
+                        clicked => { root.tab = 0; }
+                    }
+                    Button {
+                        text: "Profile";
+                        primary: root.tab == 1;
+                        clicked => { root.tab = 1; }
+                    }
                 }
-                if !root.has-selection: Text {
-                    text: "Nothing selected.";
-                    color: #777777;
-                }
-                if root.has-selection && root.action-id == "": Text {
-                    text: "Empty. Double-click or drag an action here.";
-                    color: #777777;
-                    wrap: word-wrap;
-                }
-                if root.has-selection && root.action-id != "": VerticalLayout {
+                if root.tab == 0: VerticalLayout {
                     spacing: 8px;
                     Text {
-                        text: root.action-label;
-                        color: #eeeeee;
-                        font-size: 16px;
-                    }
-                    Text {
-                        text: root.action-id;
-                        color: #888888;
+                        text: root.has-selection ? "SLOT · " + root.slot-title : "SLOT";
+                        color: #999999;
                         font-size: 11px;
+                        font-weight: 700;
                     }
-                    if root.folder != "": Button {
-                        text: "Open folder " + root.folder;
-                        clicked => { root.open-folder(); }
+                    if !root.has-selection: Text {
+                        text: "Nothing selected.";
+                        color: #777777;
                     }
-                    Text { text: "Label"; color: #aaaaaa; }
-                    LineEdit {
-                        text <=> root.label-text;
-                        placeholder-text: root.label-hint;
-                        accepted => {
-                            root.save(root.label-text, root.params);
-                            keys-scope.focus();
+                    if root.has-selection && root.action-id == "": Text {
+                        text: "Empty. Double-click or drag an action here.";
+                        color: #777777;
+                        wrap: word-wrap;
+                    }
+                    if root.has-selection && root.action-id != "": VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.action-label;
+                            color: #eeeeee;
+                            font-size: 16px;
                         }
-                    }
-                    for p[i] in root.params: VerticalLayout {
-                        spacing: 4px;
-                        Text { text: p.name; color: #aaaaaa; }
-                        if p.choices.length == 0: LineEdit {
-                            text: p.value;
-                            placeholder-text: p.hint;
-                            edited(t) => { root.set-param(i, t); }
+                        Text {
+                            text: root.action-id;
+                            color: #888888;
+                            font-size: 11px;
+                        }
+                        if root.folder != "": Button {
+                            text: "Open folder " + root.folder;
+                            clicked => { root.open-folder(); }
+                        }
+                        Text { text: "Label"; color: #aaaaaa; }
+                        LineEdit {
+                            text <=> root.label-text;
+                            placeholder-text: root.label-hint;
                             accepted => {
                                 root.save(root.label-text, root.params);
                                 keys-scope.focus();
                             }
                         }
-                        if p.choices.length > 0: ComboBox {
-                            model: p.choices;
-                            current-value: p.value != "" ? p.value : p.hint;
-                            selected(v) => {
-                                root.set-param(i, v);
-                                root.save(root.label-text, root.params);
+                        for p[i] in root.params: VerticalLayout {
+                            spacing: 4px;
+                            Text { text: p.name; color: #aaaaaa; }
+                            if !p.list: LineEdit {
+                                text: p.value;
+                                placeholder-text: p.hint;
+                                edited(t) => { root.set-param(i, t); }
+                                accepted => {
+                                    root.save(root.label-text, root.params);
+                                    keys-scope.focus();
+                                }
+                            }
+                            if p.list: ComboBox {
+                                model: p.labels;
+                                current-index: p.index;
+                                selected => {
+                                    root.set-param(i, p.values[self.current-index]);
+                                    root.save(root.label-text, root.params);
+                                }
                             }
                         }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                text: "Save";
+                                primary: true;
+                                clicked => { root.save(root.label-text, root.params); }
+                            }
+                            Button {
+                                text: "Clear slot";
+                                clicked => { root.clear-slot(); }
+                            }
+                        }
+                    }
+                }
+                if root.tab == 1: VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: "PROFILE";
+                        color: #999999;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    Text { text: "Name"; color: #aaaaaa; }
+                    LineEdit {
+                        text <=> root.profile-name;
+                        accepted => { root.save-profile(root.profile-name, root.match-class, root.match-title); }
+                    }
+                    Text {
+                        text: "Switch to it when the active window matches (regex, Hyprland):";
+                        color: #aaaaaa;
+                        wrap: word-wrap;
+                    }
+                    LineEdit {
+                        placeholder-text: "Window class, e.g. ^(steam|obs)$";
+                        text <=> root.match-class;
+                        accepted => { root.save-profile(root.profile-name, root.match-class, root.match-title); }
+                    }
+                    LineEdit {
+                        placeholder-text: "Window title";
+                        text <=> root.match-title;
+                        accepted => { root.save-profile(root.profile-name, root.match-class, root.match-title); }
+                    }
+                    Button {
+                        text: "Save";
+                        primary: true;
+                        clicked => { root.save-profile(root.profile-name, root.match-class, root.match-title); }
+                    }
+                    Rectangle { height: 12px; }
+                    Text {
+                        text: "NEW PROFILE";
+                        color: #999999;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    LineEdit {
+                        placeholder-text: "Name";
+                        text <=> root.new-name;
+                        accepted => { root.create-profile(root.new-name, false); }
                     }
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: "Save";
-                            primary: true;
-                            clicked => { root.save(root.label-text, root.params); }
+                            text: "Empty";
+                            enabled: root.new-name != "";
+                            clicked => { root.create-profile(root.new-name, false); }
                         }
                         Button {
-                            text: "Clear slot";
-                            clicked => { root.clear-slot(); }
+                            text: "Copy of this one";
+                            enabled: root.new-name != "";
+                            clicked => { root.create-profile(root.new-name, true); }
                         }
+                    }
+                    Rectangle { height: 12px; }
+                    Button {
+                        text: root.profile-builtin ? "Reset to built-in default" : "Delete this profile";
+                        clicked => { root.delete-profile(); }
+                    }
+                    Text {
+                        text: root.profile-builtin ? "Ctrl+Z brings your version back." : "Ctrl+Z brings a deleted profile back.";
+                        color: #6f6f6f;
+                        font-size: 11px;
                     }
                 }
                 Rectangle { vertical-stretch: 1; }
