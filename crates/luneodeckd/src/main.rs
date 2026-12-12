@@ -72,12 +72,7 @@ async fn main() -> Result<()> {
     let unavailable = unavailable_actions(&catalog).await;
     let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
     let (text_tx, text_rx) = mpsc::unbounded_channel();
-    tokio::spawn(levels::worker(
-        runner.clone(),
-        jobs_rx,
-        tx.clone(),
-        text_tx.clone(),
-    ));
+    tokio::spawn(levels::worker(jobs_rx, tx.clone(), text_tx.clone()));
     tokio::spawn(texts::run(catalog.clone(), text_rx, tx.clone()));
     let (media_tx, media_rx) = mpsc::unbounded_channel();
     tokio::spawn(mpris::run(media_rx, tx.clone()));

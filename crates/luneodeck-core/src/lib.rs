@@ -3,6 +3,7 @@
 pub mod app_audio;
 pub mod appicon;
 pub mod apps;
+pub mod backlight;
 pub mod catalog;
 pub mod check;
 pub mod command;

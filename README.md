@@ -43,9 +43,10 @@ get volume, mute and brightness as keys; the Neo's touch keys turn the pages.
 Window and workspace actions need Hyprland; everything else works on any Wayland desktop.
 Audio (volume, microphone, app volume) talks to PipeWire directly over its PulseAudio
 socket (`pipewire-pulse`, or PulseAudio itself) – no `pactl`/`wpctl` processes. Session,
-power, Bluetooth and power-profile keys and luneodeck's own notifications go over D-Bus
-(logind, BlueZ, power-profiles-daemon, the notification server) – no `loginctl`,
-`systemctl`, `bluetoothctl`, `powerprofilesctl` or `notify-send` processes.
+power, brightness, Bluetooth and power-profile keys and luneodeck's own notifications go
+over D-Bus (logind, BlueZ, power-profiles-daemon, the notification server) – no
+`loginctl`, `systemctl`, `brightnessctl`, `bluetoothctl`, `powerprofilesctl` or
+`notify-send` processes.
 
 ## Install
 

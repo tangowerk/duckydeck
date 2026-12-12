@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-use crate::{CommandRunner, CommandSpec};
+use crate::{CommandRunner, CommandSpec, backlight};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +115,9 @@ impl TextSource {
             Some(Builtin::AudioOutput | Builtin::BluetoothDevice | Builtin::PowerProfile) => {
                 Reading::from(None)
             }
-            Some(Builtin::KeyboardBacklight) => keyboard_backlight(Path::new(LEDS_DIR)).into(),
+            Some(Builtin::KeyboardBacklight) => {
+                backlight::keyboard_text(Path::new(backlight::LEDS_DIR)).into()
+            }
             None => self.read_command(runner).await.into(),
         }
     }
@@ -131,33 +133,6 @@ impl TextSource {
             }
         }
     }
-}
-
-const LEDS_DIR: &str = "/sys/class/leds";
-
-/// Step of the first `*kbd_backlight` LED under `leds` as "now/max".
-pub fn keyboard_backlight(leds: &Path) -> Option<String> {
-    let mut dirs: Vec<_> = std::fs::read_dir(leds)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with("kbd_backlight"))
-        })
-        .collect();
-    dirs.sort();
-    let dir = dirs.first()?;
-    let read = |f: &str| -> Option<u32> {
-        std::fs::read_to_string(dir.join(f))
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
-    };
-    let (now, max) = (read("brightness")?, read("max_brightness")?);
-    (max > 0).then(|| format!("{now}/{max}"))
 }
 
 /// "Name" or "Name +N" for the connected Bluetooth devices.
@@ -204,18 +179,6 @@ mod tests {
         );
         assert_eq!(json.from_command(true, r#"{"identity":""}"#), None);
         assert_eq!(json.from_command(true, "{garbled"), None);
-    }
-
-    #[test]
-    fn keyboard_backlight_steps() {
-        let dir = std::env::temp_dir().join(format!("dd-leds-{}", std::process::id()));
-        let led = dir.join("tpacpi::kbd_backlight");
-        std::fs::create_dir_all(&led).unwrap();
-        assert_eq!(keyboard_backlight(&dir.join("missing")), None);
-        std::fs::write(led.join("brightness"), "1\n").unwrap();
-        std::fs::write(led.join("max_brightness"), "2\n").unwrap();
-        assert_eq!(keyboard_backlight(&dir), Some("1/2".into()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

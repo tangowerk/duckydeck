@@ -64,8 +64,7 @@ text     = { builtin = "power-profile", refresh = ["power-profile"], active = "p
 label    = "Key light"
 icon     = "keyboard-backlight"
 # Next step, after the highest back to off.
-run      = ["sh", "-c", "set -- $(brightnessctl -m -d '*::kbd_backlight' | cut -d, -f3,5 | tr , ' '); if [ \"$1\" -ge \"$2\" ]; then n=0; else n=$(($1 + 1)); fi; brightnessctl -q -d '*::kbd_backlight' set \"$n\""]
-requires = ["brightnessctl"]
+native   = ["keyboard-backlight"]
 # sysfs has no change event: read at startup and after each press.
 text     = { builtin = "keyboard-backlight" }
 

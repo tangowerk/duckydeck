@@ -2,13 +2,13 @@
 //! per-app volume.
 //!
 //! Audio changes are [`AudioOp`]s, carried out by the daemon's audio
-//! client (PulseAudio protocol, served by PipeWire); brightness runs
-//! `brightnessctl`. Decks without dials get the same jobs from keys
+//! client (PulseAudio protocol, served by PipeWire); brightness is a
+//! [`Op::Brightness`] step, set by the daemon through logind (see
+//! [`crate::backlight`]). Decks without dials get the same jobs from keys
 //! ([`Dial::from_key`]).
 //! App volume needs the current streams, see [`crate::app_audio`].
 
 use crate::app_audio;
-use crate::command::{CommandError, CommandRunner, CommandSpec};
 use crate::config::Binding;
 
 const DEFAULT_STEP: i64 = 5;
@@ -40,7 +40,8 @@ pub enum AudioOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     Audio(AudioOp),
-    Run(CommandSpec),
+    /// Display backlight by `delta` percent.
+    Brightness(i32),
 }
 
 fn step_arg(b: &Binding) -> u8 {
@@ -113,15 +114,7 @@ impl Dial {
         match self {
             Self::Volume { step } => Some(Op::Audio(AudioOp::SinkVolume(n(*step)))),
             Self::Mic | Self::AppVolume { .. } => None,
-            Self::Brightness { step } => {
-                let n = n(*step);
-                let sign = if n > 0 { '+' } else { '-' };
-                Some(Op::Run(CommandSpec::new("brightnessctl").args([
-                    "-q".into(),
-                    "set".into(),
-                    format!("{}%{sign}", n.unsigned_abs()),
-                ])))
-            }
+            Self::Brightness { step } => Some(Op::Brightness(n(*step))),
         }
     }
 
@@ -163,35 +156,9 @@ impl Levels {
     }
 }
 
-/// Backlight brightness in percent.
-pub async fn read_brightness(runner: &dyn CommandRunner) -> Option<u8> {
-    let spec = CommandSpec::new("brightnessctl").arg("-m");
-    stdout(runner, &spec)
-        .await
-        .and_then(|s| parse_brightness(&s))
-}
-
-/// Percentage of `brightnessctl -m` (`device,class,now,percent%,max`).
-pub fn parse_brightness(s: &str) -> Option<u8> {
-    let pct = s.lines().next()?.split(',').nth(3)?.strip_suffix('%')?;
-    pct.parse::<u8>().ok().map(|p| p.min(100))
-}
-
-async fn stdout(runner: &dyn CommandRunner, spec: &CommandSpec) -> Option<String> {
-    match runner.run(spec).await {
-        Ok(out) if out.success() => Some(out.stdout),
-        res => {
-            let res: Result<_, &CommandError> = res.as_ref().map(|o| o.status);
-            tracing::debug!(program = %spec.program, args = ?spec.args, result = ?res, "level read failed");
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{CommandOutput, RecordingRunner};
 
     fn binding(action: &str, args: &str) -> Binding {
         Binding {
@@ -239,12 +206,8 @@ mod tests {
         assert_eq!(v.press(), Some(Op::Audio(AudioOp::SinkMuteToggle)));
         assert!(v.twist(0).is_none());
         let b = Dial::Brightness { step: 5 };
-        let run = |op: Option<Op>| match op {
-            Some(Op::Run(s)) => format!("{} {}", s.program, s.args.join(" ")),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(run(b.twist(1)), "brightnessctl -q set 5%+");
-        assert_eq!(run(b.twist(-3)), "brightnessctl -q set 15%-");
+        assert_eq!(b.twist(1), Some(Op::Brightness(5)));
+        assert_eq!(b.twist(-3), Some(Op::Brightness(-15)));
         assert!(b.press().is_none());
         assert_eq!(
             Dial::Mic.press(),
@@ -268,17 +231,5 @@ mod tests {
             Some((Dial::Mic, None))
         );
         assert_eq!(Dial::from_key(&binding("media.volume", "")), None);
-    }
-
-    #[tokio::test]
-    async fn reads_brightness() {
-        let r = RecordingRunner::with_response(CommandOutput {
-            status: Some(0),
-            stdout: "intel_backlight,backlight,512,42%,1200\n".into(),
-            stderr: String::new(),
-        });
-        assert_eq!(read_brightness(&r).await, Some(42));
-        assert_eq!(r.command_lines(), ["brightnessctl -m"]);
-        assert_eq!(parse_brightness("garbage"), None);
     }
 }

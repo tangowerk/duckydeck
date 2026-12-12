@@ -1,11 +1,13 @@
 //! Native calls to system services over the system bus: logind (lock,
-//! suspend, reboot, power off, log out), BlueZ (adapter power, connected
-//! devices) and power-profiles-daemon (active profile). Replaces loginctl,
-//! systemctl, bluetoothctl and powerprofilesctl; no process is started.
+//! suspend, reboot, power off, log out, backlight levels), BlueZ (adapter
+//! power, connected devices) and power-profiles-daemon (active profile).
+//! Replaces loginctl, systemctl, brightnessctl, bluetoothctl and
+//! powerprofilesctl; no process is started.
 
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result, bail};
+use luneodeck_core::backlight::{self, Device};
 use luneodeck_core::catalog::{Native, NativeCall, POWER_PROFILES, POWER_PROFILES_OLD};
 use zbus::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -76,8 +78,41 @@ pub async fn call(c: &NativeCall) -> Result<()> {
             }
             Err(last.map_or_else(|| anyhow::anyhow!("no power profiles service"), Into::into))
         }
+        Native::KeyboardBacklight => {
+            let dev = backlight::keyboard(std::path::Path::new(backlight::LEDS_DIR))
+                .context("no keyboard backlight")?;
+            let (now, max) = dev.read().context("keyboard backlight unreadable")?;
+            set_brightness(&dev, backlight::next_step(now, max)).await
+        }
         Native::NextOutput => bail!("the audio output is switched by the audio worker"),
     }
+}
+
+/// Sets a backlight's raw level through logind (no root needed for the
+/// session's own seat).
+pub async fn set_brightness(dev: &Device, value: u32) -> Result<()> {
+    let conn = bus().await?;
+    conn.call_method(
+        Some(LOGIN1),
+        SESSION_AUTO,
+        Some("org.freedesktop.login1.Session"),
+        "SetBrightness",
+        &(dev.subsystem, dev.name.as_str(), value),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Display backlight by `delta` percent.
+pub async fn step_display(delta: i32) -> Result<()> {
+    let dev = backlight::display(std::path::Path::new(backlight::BACKLIGHT_DIR))
+        .context("no display backlight")?;
+    let (now, max) = dev.read().context("backlight unreadable")?;
+    let value = backlight::stepped(now, max, delta);
+    if value == now {
+        return Ok(());
+    }
+    set_brightness(&dev, value).await
 }
 
 async fn session(conn: &Connection, method: &str) -> Result<()> {
@@ -243,5 +278,27 @@ mod tests {
         println!("bluetooth powered: {:?}", bluetooth_powered().await);
         println!("bluetooth devices: {:?}", bluetooth_devices().await);
         println!("power profile: {:?}", power_profile().await);
+    }
+
+    /// Moves the display backlight 5 % (down when at the top) and restores
+    /// the exact level.
+    /// `cargo test -p luneodeckd live_backlight -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "changes the screen brightness for a moment"]
+    async fn live_backlight() {
+        let dev = backlight::display(std::path::Path::new(backlight::BACKLIGHT_DIR)).unwrap();
+        let (before, max) = dev.read().unwrap();
+        let delta = if before == max { -5 } else { 5 };
+        step_display(delta).await.unwrap();
+        let (after, _) = dev.read().unwrap();
+        set_brightness(&dev, before).await.unwrap();
+        println!(
+            "{}: {before} -> {after} (max {max}), restored {:?}",
+            dev.name,
+            dev.read()
+        );
+        assert_eq!(after, backlight::stepped(before, max, delta));
+        assert_ne!(after, before);
+        assert_eq!(dev.read().unwrap().0, before);
     }
 }

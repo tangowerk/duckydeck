@@ -3,15 +3,15 @@
 //! Turns arriving while a job runs are summed up, so fast spinning ends in
 //! one change instead of a queue. Audio goes through one connection to the
 //! audio server ([`Pulse`]), whose events keep the levels current; it is
-//! reopened when it drops. Brightness has no event source and is read back
-//! after each change. App volume dials arrive with the app picked on the
+//! reopened when it drops. Brightness is set through logind; it has no
+//! event source and is read back from sysfs after each change. App volume dials arrive with the app picked on the
 //! deck and act on the last read streams.
 
 use std::time::Duration;
 
-use luneodeck_core::CommandRunner;
 use luneodeck_core::app_audio;
-use luneodeck_core::dial::{self, AudioOp, Dial, Levels, Op};
+use luneodeck_core::backlight;
+use luneodeck_core::dial::{AudioOp, Dial, Levels, Op};
 use luneodeck_core::pulse::{self, Pulse};
 use luneodeck_core::status::Trigger;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -33,13 +33,12 @@ pub enum Job {
 }
 
 pub async fn worker(
-    runner: impl CommandRunner,
     mut jobs: UnboundedReceiver<Job>,
     events: UnboundedSender<DeckEvent>,
     texts: UnboundedSender<texts::Msg>,
 ) {
     let mut levels = Levels {
-        brightness: dial::read_brightness(&runner).await,
+        brightness: display_percent(),
         ..Levels::default()
     };
     let _ = events.send(DeckEvent::Levels(levels.clone()));
@@ -94,12 +93,11 @@ pub async fn worker(
                         refresh_audio = true;
                         audio.apply(&a).await;
                     }
-                    Op::Run(spec) => match runner.run(&spec).await {
-                        Ok(out) if out.success() => {}
-                        res => {
-                            tracing::warn!(args = ?spec.args, result = ?res, "dial command failed")
+                    Op::Brightness(delta) => {
+                        if let Err(e) = crate::system::step_display(delta).await {
+                            tracing::warn!(error = %e, "brightness change failed");
                         }
-                    },
+                    }
                 }
             }
         }
@@ -112,12 +110,17 @@ pub async fn worker(
             }
         }
         if brightness {
-            levels.brightness = dial::read_brightness(&runner).await;
+            levels.brightness = display_percent();
         }
         if levels != before {
             let _ = events.send(DeckEvent::Levels(levels.clone()));
         }
     }
+}
+
+/// Display backlight level in percent, straight from sysfs.
+fn display_percent() -> Option<u8> {
+    backlight::display(std::path::Path::new(backlight::BACKLIGHT_DIR))?.percent()
 }
 
 /// The audio server connection, if there is one.

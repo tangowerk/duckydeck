@@ -277,6 +277,8 @@ pub enum Native {
     PowerProfile,
     /// Makes the next audio output the default one (audio server).
     NextOutput,
+    /// Keyboard light one step up, after the highest off (logind).
+    KeyboardBacklight,
 }
 
 impl Native {
@@ -290,6 +292,7 @@ impl Native {
             "bluetooth-power" => Self::BluetoothPower,
             "power-profile" => Self::PowerProfile,
             "next-output" => Self::NextOutput,
+            "keyboard-backlight" => Self::KeyboardBacklight,
             _ => return None,
         })
     }
@@ -306,9 +309,12 @@ impl Native {
     /// when it needs none.
     pub fn services(self) -> &'static [&'static str] {
         match self {
-            Self::Lock | Self::Suspend | Self::Reboot | Self::PowerOff | Self::Logout => {
-                &["org.freedesktop.login1"]
-            }
+            Self::Lock
+            | Self::Suspend
+            | Self::Reboot
+            | Self::PowerOff
+            | Self::Logout
+            | Self::KeyboardBacklight => &["org.freedesktop.login1"],
             Self::BluetoothPower => &["org.bluez"],
             Self::PowerProfile => &[POWER_PROFILES, POWER_PROFILES_OLD],
             Self::NextOutput => &[],

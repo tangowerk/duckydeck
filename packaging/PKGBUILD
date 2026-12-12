@@ -10,7 +10,6 @@ depends=('gcc-libs' 'glibc' 'systemd-libs' 'fontconfig' 'libnotify')
 # Audio speaks the PulseAudio protocol itself: pipewire-pulse (or PulseAudio) must run.
 optdepends=('pipewire-pulse: volume, microphone and app volume'
             'hyprland: window and workspace actions'
-            'brightnessctl: brightness dial and keyboard backlight key'
             'bluez: Bluetooth key'
             'power-profiles-daemon: power profile keys'
             'grim: screenshot, OCR and QR keys'
