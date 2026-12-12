@@ -3,7 +3,7 @@
 //! are already checked by [`Loaded::load`](crate::config::Loaded::load).
 
 use crate::catalog::Catalog;
-use crate::command::{CommandRunner, CommandSpec};
+use crate::command::{CommandRunner, Notification};
 use crate::compound::{self, MULTI_ACTION, PROFILE_ACTION, Step, TOGGLE_ACTION};
 use crate::config::{Binding, FOLDER_ACTION, Loaded, Page};
 use crate::dial::Dial;
@@ -63,10 +63,7 @@ pub fn notify_problems(loaded: &Loaded, catalog: &Catalog, runner: &dyn CommandR
             problems.len() - 1
         ));
     }
-    let spec = CommandSpec::notification("luneodeck config problem", body, false);
-    if let Err(e) = runner.spawn(&spec) {
-        tracing::warn!(error = %e, "config problem notification failed");
-    }
+    runner.notify(&Notification::new("luneodeck config problem", body, false));
 }
 
 fn check_page(

@@ -12,11 +12,11 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use image::RgbImage;
 use luneodeck_core::app_audio;
-use luneodeck_core::catalog::{Catalog, Confirm, Exec};
+use luneodeck_core::catalog::{Catalog, Confirm, Exec, Native};
 use luneodeck_core::compound::{self, MULTI_ACTION, PROFILE_ACTION, Step, TOGGLE_ACTION};
 use luneodeck_core::config::{Binding, FOLDER_ACTION, Store};
 use luneodeck_core::context::Context as WindowContext;
-use luneodeck_core::dial::{APP_VOLUME_ACTION, Dial, Levels};
+use luneodeck_core::dial::{APP_VOLUME_ACTION, AudioOp, Dial, Levels};
 use luneodeck_core::hypr::{self, WorkspaceState, Workspaces};
 use luneodeck_core::icons;
 use luneodeck_core::ipc;
@@ -38,6 +38,7 @@ use crate::levels::Job;
 use crate::mpris;
 use crate::scripts;
 use crate::surface::{KEY_SIZE, STRIP_H};
+use crate::system;
 use crate::texts::{self, Texts};
 use crate::toggles::Toggles;
 
@@ -997,6 +998,20 @@ impl Screen {
                     self.dispatch(lua);
                     Ok(())
                 }
+                Exec::Native(call) if call.call == Native::NextOutput => {
+                    let _ = self.jobs.send(Job::Audio(AudioOp::NextSink));
+                    Ok(())
+                }
+                Exec::Native(call) => {
+                    let label = b.label.clone().unwrap_or_else(|| entry.label.clone());
+                    let action = b.action.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = system::call(&call).await {
+                            notify_failed(&action, &label, &format!("{e:#}"));
+                        }
+                    });
+                    Ok(())
+                }
             });
         if entry.state.is_some() {
             let _ = self.toggle_tx.send(b.action.clone());
@@ -1355,8 +1370,9 @@ fn load_theme() -> Option<Theme> {
 /// Shell notification for a catalog command that failed right away.
 fn notify_failed(action: &str, label: &str, reason: &str) {
     tracing::warn!(%action, %reason, "action failed");
-    let spec = luneodeck_core::CommandSpec::notification(format!("{label} failed"), reason, false);
-    if let Err(e) = TokioRunner.spawn(&spec) {
-        tracing::warn!(error = %e, "action failure notification failed");
-    }
+    TokioRunner.notify(&luneodeck_core::Notification::new(
+        format!("{label} failed"),
+        reason,
+        false,
+    ));
 }

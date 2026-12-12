@@ -27,6 +27,8 @@ const RETRY: Duration = Duration::from_secs(5);
 pub enum Job {
     Twist(Dial, i32),
     Press(Dial),
+    /// An audio change from a key (e.g. the next output).
+    Audio(AudioOp),
     RefreshAudio,
 }
 
@@ -82,6 +84,7 @@ pub async fn worker(
                     d.twist(*delta).into_iter().collect()
                 }
                 Job::Press(d) => d.press().into_iter().collect(),
+                Job::Audio(op) => vec![Op::Audio(op.clone())],
                 Job::RefreshAudio => Vec::new(),
             };
             refresh_audio |= matches!(job, Job::RefreshAudio);

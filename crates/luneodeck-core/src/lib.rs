@@ -25,7 +25,8 @@ pub mod nav;
 pub mod pulse;
 
 pub use command::{
-    CommandError, CommandOutput, CommandRunner, CommandSpec, RecordingRunner, TokioRunner,
+    CommandError, CommandOutput, CommandRunner, CommandSpec, Notification, RecordingRunner,
+    TokioRunner,
 };
 pub mod render;
 pub mod script;

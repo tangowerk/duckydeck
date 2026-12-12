@@ -31,6 +31,9 @@ pub enum AudioOp {
         index: u32,
         mute: bool,
     },
+    /// The next sink after the default one becomes the default, wrapping
+    /// around.
+    NextSink,
 }
 
 /// What a dial turn or press does.

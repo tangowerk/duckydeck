@@ -2,7 +2,9 @@
 //!
 //! Each text is read at startup, shortly after a press of its action and on
 //! the events in its `refresh` list (audio from the audio server, media
-//! from MPRIS). The default sink's name comes from the audio worker. Every
+//! from MPRIS, system services from the system bus). The default sink's
+//! name comes from the audio worker; Bluetooth devices and the power
+//! profile are asked over the system bus. Every
 //! change goes out as one full map.
 
 use std::collections::HashMap;
@@ -14,6 +16,7 @@ use luneodeck_core::status::{Builtin, TextSource, Trigger};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::device::DeckEvent;
+use crate::system;
 
 pub type Texts = HashMap<String, String>;
 
@@ -121,8 +124,11 @@ async fn read(
     output: &Option<String>,
     due_tx: &UnboundedSender<String>,
 ) -> Option<String> {
-    if s.builtin == Some(Builtin::AudioOutput) {
-        return output.clone();
+    match s.builtin {
+        Some(Builtin::AudioOutput) => return output.clone(),
+        Some(Builtin::BluetoothDevice) => return system::bluetooth_devices().await,
+        Some(Builtin::PowerProfile) => return system::power_profile().await,
+        _ => {}
     }
     let r = s.read(&TokioRunner).await;
     if let Some(at) = r.due {

@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use luneodeck_core::script::{Event, Script, State};
-use luneodeck_core::{CommandRunner, CommandSpec, TokioRunner};
+use luneodeck_core::{CommandRunner, Notification, TokioRunner};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
@@ -322,8 +322,5 @@ fn one_shot(s: Script, line: String, out: UnboundedSender<Out>) {
 
 /// Shell notification for a failing script.
 fn notify(label: &str, reason: &str) {
-    let spec = CommandSpec::notification(format!("{label} failed"), reason, false);
-    if let Err(e) = TokioRunner.spawn(&spec) {
-        tracing::warn!(error = %e, "script failure notification failed");
-    }
+    TokioRunner.notify(&Notification::new(format!("{label} failed"), reason, false));
 }

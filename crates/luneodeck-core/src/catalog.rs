@@ -1,8 +1,8 @@
 //! Declarative command actions from `actions/catalog.toml`.
 //!
-//! Each entry is "run a command (or a Hyprland dispatch) + show an icon" and
-//! is executed through [`Entry::exec`]. Actions with real logic are Rust code
-//! elsewhere.
+//! Each entry is "run a command (a Hyprland dispatch, or a native call to a
+//! system service) + show an icon" and is executed through [`Entry::exec`].
+//! Actions with real logic are Rust code elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,8 +19,10 @@ pub const CATALOG: &str = include_str!("../../../actions/catalog.toml");
 pub enum CatalogError {
     #[error("invalid catalog: {0}")]
     Parse(#[from] toml::de::Error),
-    #[error("action `{0}` needs exactly one of `run` and `dispatch`")]
+    #[error("action `{0}` needs exactly one of `run`, `dispatch` and `native`")]
     EmptyRun(String),
+    #[error("action `{action}`: unknown native call `{call}` or wrong number of arguments")]
+    BadNative { action: String, call: String },
     #[error("action `{action}` needs argument `{arg}`")]
     MissingArg { action: String, arg: String },
     #[error("action `{action}`: argument `{arg}` must be a string, number or bool")]
@@ -34,7 +36,7 @@ pub enum CatalogError {
         allowed: String,
     },
     #[error(
-        "action `{0}`: `state` needs exactly one of `file` and `command`; `elapsed` needs `file`"
+        "action `{0}`: `state` needs exactly one of `file`, `command` and `builtin`; `elapsed` needs `file`"
     )]
     BadState(String),
     #[error(
@@ -87,6 +89,10 @@ pub struct Entry {
     pub run: Vec<String>,
     /// Hyprland dispatcher in Lua (`hl.dsp.…`), sent over the IPC socket.
     pub dispatch: Option<String>,
+    /// Native call (`[name, args…]`) the daemon makes itself, over D-Bus
+    /// or the audio server, instead of starting a program.
+    #[serde(default)]
+    pub native: Vec<String>,
     /// Placeholders that take a whole dispatcher expression (`hl.dsp.…`)
     /// from the profile instead of a value inside a Lua string.
     #[serde(default)]
@@ -131,6 +137,17 @@ impl Entry {
         if let Some(d) = &self.dispatch {
             return Ok(Exec::Dispatch(self.fill(id, d, args, true)?));
         }
+        if let Some((name, rest)) = self.native.split_first() {
+            let call = Native::parse(name).ok_or_else(|| CatalogError::BadNative {
+                action: id.to_owned(),
+                call: name.clone(),
+            })?;
+            let args = rest
+                .iter()
+                .map(|a| self.fill(id, a, args, false))
+                .collect::<Result<_, _>>()?;
+            return Ok(Exec::Native(NativeCall { call, args }));
+        }
         let mut parts = self.run.iter().map(|a| self.fill(id, a, args, false));
         let program = parts
             .next()
@@ -143,7 +160,7 @@ impl Entry {
     /// Placeholder names in `run`/`dispatch`, in order of first use.
     pub fn placeholders(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for arg in self.run.iter().chain(&self.dispatch) {
+        for arg in self.run.iter().chain(&self.dispatch).chain(&self.native) {
             let mut rest = arg.as_str();
             while let Some(start) = rest.find('{') {
                 let Some(len) = rest[start..].find('}') else {
@@ -220,7 +237,13 @@ impl Entry {
         Ok(out)
     }
 
-    /// Programs this entry needs on `PATH`; empty for Hyprland dispatches.
+    /// The native call, if the entry is one.
+    pub fn native_call(&self) -> Option<Native> {
+        Native::parse(self.native.first()?)
+    }
+
+    /// Programs this entry needs on `PATH`; empty for Hyprland dispatches
+    /// and native calls.
     pub fn programs(&self) -> Vec<&str> {
         if !self.requires.is_empty() {
             return self.requires.iter().map(String::as_str).collect();
@@ -235,6 +258,74 @@ pub enum Exec {
     Command(CommandSpec),
     /// Lua dispatcher expression for Hyprland.
     Dispatch(String),
+    Native(NativeCall),
+}
+
+/// What the daemon can do itself (`native` in the catalog).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Native {
+    /// Locks the session (logind).
+    Lock,
+    Suspend,
+    Reboot,
+    PowerOff,
+    /// Ends the session (logind).
+    Logout,
+    /// Switches the Bluetooth adapter on or off (BlueZ).
+    BluetoothPower,
+    /// Sets the power profile given as argument (power-profiles-daemon).
+    PowerProfile,
+    /// Makes the next audio output the default one (audio server).
+    NextOutput,
+}
+
+impl Native {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "lock" => Self::Lock,
+            "suspend" => Self::Suspend,
+            "reboot" => Self::Reboot,
+            "power-off" => Self::PowerOff,
+            "logout" => Self::Logout,
+            "bluetooth-power" => Self::BluetoothPower,
+            "power-profile" => Self::PowerProfile,
+            "next-output" => Self::NextOutput,
+            _ => return None,
+        })
+    }
+
+    /// Number of arguments the call takes.
+    pub fn arity(self) -> usize {
+        match self {
+            Self::PowerProfile => 1,
+            _ => 0,
+        }
+    }
+
+    /// System-bus services that provide the call (one is enough); empty
+    /// when it needs none.
+    pub fn services(self) -> &'static [&'static str] {
+        match self {
+            Self::Lock | Self::Suspend | Self::Reboot | Self::PowerOff | Self::Logout => {
+                &["org.freedesktop.login1"]
+            }
+            Self::BluetoothPower => &["org.bluez"],
+            Self::PowerProfile => &[POWER_PROFILES, POWER_PROFILES_OLD],
+            Self::NextOutput => &[],
+        }
+    }
+}
+
+/// power-profiles-daemon's bus name since 0.20.
+pub const POWER_PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
+/// Its older bus name, still offered alongside.
+pub const POWER_PROFILES_OLD: &str = "net.hadess.PowerProfiles";
+
+/// A native call with its filled-in arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeCall {
+    pub call: Native,
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -249,11 +340,29 @@ impl Catalog {
             .into_iter()
             .flat_map(|(g, es)| es.into_iter().map(move |(n, e)| (format!("{g}.{n}"), e)))
             .collect();
-        if let Some((id, _)) = entries
+        if let Some((id, _)) = entries.iter().find(|(_, e)| {
+            [
+                !e.run.is_empty(),
+                e.dispatch.is_some(),
+                !e.native.is_empty(),
+            ]
             .iter()
-            .find(|(_, e)| e.run.is_empty() == e.dispatch.is_none())
-        {
+            .filter(|&&set| set)
+            .count()
+                != 1
+        }) {
             return Err(CatalogError::EmptyRun(id.clone()));
+        }
+        for (id, e) in &entries {
+            let Some((name, args)) = e.native.split_first() else {
+                continue;
+            };
+            if Native::parse(name).is_none_or(|n| n.arity() != args.len()) {
+                return Err(CatalogError::BadNative {
+                    action: id.clone(),
+                    call: name.clone(),
+                });
+            }
         }
         if let Some((id, _)) = entries
             .iter()
@@ -286,13 +395,23 @@ impl Catalog {
     }
 
     /// Ids of entries that cannot run here: a program is missing
-    /// (`found` says whether a program is on `PATH`), or the entry is a
-    /// Hyprland dispatch and Hyprland is not running.
-    pub fn unavailable(&self, found: impl Fn(&str) -> bool, hyprland: bool) -> BTreeSet<String> {
+    /// (`found` says whether a program is on `PATH`), the entry is a
+    /// Hyprland dispatch and Hyprland is not running, or no system-bus
+    /// service provides its native call (`service` says whether one is
+    /// there).
+    pub fn unavailable(
+        &self,
+        found: impl Fn(&str) -> bool,
+        service: impl Fn(&str) -> bool,
+        hyprland: bool,
+    ) -> BTreeSet<String> {
         self.entries
             .iter()
             .filter(|(_, e)| {
-                (e.dispatch.is_some() && !hyprland) || e.programs().into_iter().any(|p| !found(p))
+                let services = e.native_call().map_or(&[][..], Native::services);
+                (e.dispatch.is_some() && !hyprland)
+                    || e.programs().into_iter().any(|p| !found(p))
+                    || (!services.is_empty() && !services.iter().any(|s| service(s)))
             })
             .map(|(id, _)| id.clone())
             .collect()
@@ -335,7 +454,7 @@ mod tests {
     fn command(e: &Entry, id: &str, args: &toml::Table) -> Result<CommandSpec, CatalogError> {
         match e.exec(id, args)? {
             Exec::Command(spec) => Ok(spec),
-            Exec::Dispatch(d) => panic!("{id} is a dispatch: {d}"),
+            other => panic!("{id} is no command: {other:?}"),
         }
     }
 
@@ -351,8 +470,8 @@ mod tests {
                 assert!(icons::get(name).is_some(), "{id}: unknown icon `{name}`");
             }
             assert!(
-                e.dispatch.is_some() != !e.programs().is_empty(),
-                "{id}: needs programs unless it is a dispatch"
+                (e.dispatch.is_some() || !e.native.is_empty()) != !e.programs().is_empty(),
+                "{id}: needs programs unless it is a dispatch or native"
             );
             // Raw dispatches have no sensible default; see their own test.
             if !e.raw.is_empty() {
@@ -370,6 +489,10 @@ mod tests {
                     assert!(d.starts_with("hl.dsp."), "{id}: {d}");
                     continue;
                 }
+                Exec::Native(n) => {
+                    assert!(n.args.iter().all(|a| !a.contains('{')), "{id}: {n:?}");
+                    continue;
+                }
             };
             // No placeholder is left unfilled (awk blocks are no placeholders).
             let probe = Entry {
@@ -382,7 +505,7 @@ mod tests {
             let line = runner.command_lines().remove(0);
             assert!(line.starts_with(&e.run[0]), "{id}: {line}");
         }
-        assert!(catalog.unavailable(|_| true, true).is_empty());
+        assert!(catalog.unavailable(|_| true, |_| true, true).is_empty());
         let profile = catalog.get("system.power_profile").unwrap();
         assert_eq!(
             profile.icon_name(&toml::Table::new(), None),
@@ -522,18 +645,58 @@ mod tests {
     }
 
     #[test]
+    fn native_calls() {
+        let parse = |native: &str| {
+            Catalog::parse(&format!(
+                "[a.b]\nlabel = \"B\"\nicon = \"x\"\nnative = {native}"
+            ))
+        };
+        let c = parse(r#"["power-profile", "{profile}"]"#).unwrap();
+        let e = c.get("a.b").unwrap();
+        assert_eq!(e.placeholders(), ["profile"]);
+        let args = toml::toml! { profile = "performance" };
+        assert_eq!(
+            e.exec("a.b", &args).unwrap(),
+            Exec::Native(NativeCall {
+                call: Native::PowerProfile,
+                args: vec!["performance".into()],
+            })
+        );
+        for bad in [r#"["nope"]"#, r#"["power-profile"]"#, r#"["lock", "x"]"#] {
+            assert!(
+                matches!(parse(bad), Err(CatalogError::BadNative { .. })),
+                "{bad}"
+            );
+        }
+        let both = "[a.b]\nlabel = \"B\"\nicon = \"x\"\nnative = [\"lock\"]\nrun = [\"x\"]";
+        assert!(matches!(
+            Catalog::parse(both),
+            Err(CatalogError::EmptyRun(_))
+        ));
+    }
+
+    #[test]
     fn availability() {
         let c = Catalog::parse(
             "[a.b]\nlabel = \"B\"\nicon = \"x\"\nrun = [\"gone\", \"away\"]\n\
              [a.c]\nlabel = \"C\"\nicon = \"x\"\nrun = [\"systemctl\", \"suspend\"]\n\
              [a.d]\nlabel = \"D\"\nicon = \"x\"\nrun = [\"sh\", \"-c\", \"x\"]\nrequires = [\"systemctl\", \"gone\"]\n\
-             [a.e]\nlabel = \"E\"\nicon = \"x\"\ndispatch = \"hl.dsp.window.close()\"",
+             [a.e]\nlabel = \"E\"\nicon = \"x\"\ndispatch = \"hl.dsp.window.close()\"\n\
+             [a.f]\nlabel = \"F\"\nicon = \"x\"\nnative = [\"bluetooth-power\"]\n\
+             [a.g]\nlabel = \"G\"\nicon = \"x\"\nnative = [\"power-profile\", \"balanced\"]\n\
+             [a.h]\nlabel = \"H\"\nicon = \"x\"\nnative = [\"next-output\"]",
         )
         .unwrap();
         let found = |p: &str| p != "gone";
-        let missing = |hypr| c.unavailable(found, hypr).into_iter().collect::<Vec<_>>();
-        assert_eq!(missing(true), ["a.b", "a.d"]);
-        assert_eq!(missing(false), ["a.b", "a.d", "a.e"]);
+        // Only the old power-profiles name is there; no BlueZ.
+        let service = |s: &str| s == POWER_PROFILES_OLD;
+        let missing = |hypr| {
+            c.unavailable(found, service, hypr)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(missing(true), ["a.b", "a.d", "a.f"]);
+        assert_eq!(missing(false), ["a.b", "a.d", "a.e", "a.f"]);
         assert!(on_path("sh"));
         assert!(!on_path("luneodeck-does-not-exist"));
     }

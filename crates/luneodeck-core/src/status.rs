@@ -39,6 +39,8 @@ pub enum Builtin {
     AudioOutput,
     /// Name of the connected Bluetooth device ("Name +1" for more).
     BluetoothDevice,
+    /// Active power profile (`power-saver`, `balanced`, `performance`).
+    PowerProfile,
     /// Keyboard backlight step from sysfs ("2/3"), only if there is one.
     KeyboardBacklight,
 }
@@ -76,7 +78,7 @@ impl Trigger {
     pub fn system_bus_service(self) -> Option<&'static str> {
         match self {
             Self::Bluetooth => Some("org.bluez"),
-            Self::PowerProfile => Some("net.hadess.PowerProfiles"),
+            Self::PowerProfile => Some(crate::catalog::POWER_PROFILES),
             Self::Audio | Self::Media => None,
         }
     }
@@ -106,12 +108,13 @@ impl TextSource {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
-    /// Reads the current text.
+    /// Reads the current text. Built-ins that come from the audio server
+    /// or the system bus are the daemon's to fill in; here they are empty.
     pub async fn read(&self, runner: &dyn CommandRunner) -> Reading {
         match self.builtin {
-            // Known to the daemon's audio client, which fills it in.
-            Some(Builtin::AudioOutput) => Reading::from(None),
-            Some(Builtin::BluetoothDevice) => bluetooth_device(runner).await.into(),
+            Some(Builtin::AudioOutput | Builtin::BluetoothDevice | Builtin::PowerProfile) => {
+                Reading::from(None)
+            }
             Some(Builtin::KeyboardBacklight) => keyboard_backlight(Path::new(LEDS_DIR)).into(),
             None => self.read_command(runner).await.into(),
         }
@@ -157,26 +160,11 @@ pub fn keyboard_backlight(leds: &Path) -> Option<String> {
     (max > 0).then(|| format!("{now}/{max}"))
 }
 
-/// Connected Bluetooth devices, via `bluetoothctl devices Connected`.
-pub async fn bluetooth_device(runner: &dyn CommandRunner) -> Option<String> {
-    let out = runner
-        .run(&CommandSpec::new("bluetoothctl").args(["devices", "Connected"]))
-        .await
-        .ok()
-        .filter(|o| o.success())?;
-    connected_devices(&out.stdout)
-}
-
-/// "Name" or "Name +N" from `bluetoothctl devices` lines
-/// (`Device AA:BB:CC:DD:EE:FF Name`).
-pub fn connected_devices(stdout: &str) -> Option<String> {
-    let names: Vec<&str> = stdout
-        .lines()
-        .filter_map(|l| {
-            l.strip_prefix("Device ")?
-                .split_once(' ')
-                .map(|(_, n)| n.trim())
-        })
+/// "Name" or "Name +N" for the connected Bluetooth devices.
+pub fn connected_devices<S: AsRef<str>>(names: &[S]) -> Option<String> {
+    let names: Vec<&str> = names
+        .iter()
+        .map(|n| n.as_ref().trim())
         .filter(|n| !n.is_empty())
         .collect();
     let first = names.first()?;
@@ -232,10 +220,15 @@ mod tests {
 
     #[test]
     fn bluetooth_names() {
-        assert_eq!(connected_devices(""), None);
-        let one = "Device 11:22:33:44:55:66 WH-1000XM4\n";
-        assert_eq!(connected_devices(one), Some("WH-1000XM4".into()));
-        let two = "Device 11:22:33:44:55:66 WH-1000XM4\nDevice AA:BB:CC:DD:EE:FF MX Keys\n";
-        assert_eq!(connected_devices(two), Some("WH-1000XM4 +1".into()));
+        assert_eq!(connected_devices::<&str>(&[]), None);
+        assert_eq!(connected_devices(&["", " "]), None);
+        assert_eq!(
+            connected_devices(&["WH-1000XM4"]),
+            Some("WH-1000XM4".into())
+        );
+        assert_eq!(
+            connected_devices(&["WH-1000XM4", "", "MX Keys"]),
+            Some("WH-1000XM4 +1".into())
+        );
     }
 }

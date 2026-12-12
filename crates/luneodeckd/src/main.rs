@@ -9,9 +9,11 @@ mod input;
 mod ipc;
 mod levels;
 mod mpris;
+mod notify;
 mod screen;
 mod scripts;
 mod surface;
+mod system;
 mod texts;
 mod toggles;
 
@@ -41,6 +43,7 @@ async fn main() -> Result<()> {
         )
         .init();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "luneodeckd starting");
+    notify::install();
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     if !device::fake_enabled() {
@@ -66,7 +69,7 @@ async fn main() -> Result<()> {
 
     let font = font::load(&runner, store.current.config.font.as_deref()).await;
     let catalog = luneodeck_core::catalog::Catalog::builtin()?;
-    let unavailable = unavailable_actions(&catalog);
+    let unavailable = unavailable_actions(&catalog).await;
     let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
     let (text_tx, text_rx) = mpsc::unbounded_channel();
     tokio::spawn(levels::worker(
@@ -345,13 +348,22 @@ fn log_config(store: &luneodeck_core::config::Store) {
     );
 }
 
-/// Catalog actions that cannot run here (program missing, or a Hyprland
-/// dispatch without Hyprland).
-fn unavailable_actions(
+/// Catalog actions that cannot run here (program missing, a Hyprland
+/// dispatch without Hyprland, or a native call without its system service).
+async fn unavailable_actions(
     catalog: &luneodeck_core::catalog::Catalog,
 ) -> std::collections::BTreeSet<String> {
     let hyprland = luneodeck_core::hypr::socket_path(".socket2.sock").is_some_and(|p| p.exists());
-    let missing = catalog.unavailable(luneodeck_core::catalog::on_path, hyprland);
+    // Without the bus list, native calls are tried and fail with a notice.
+    let services = system::services()
+        .await
+        .map_err(|e| tracing::warn!(error = %e, "system bus services unknown"))
+        .ok();
+    let missing = catalog.unavailable(
+        luneodeck_core::catalog::on_path,
+        |s| services.as_ref().is_none_or(|all| all.contains(s)),
+        hyprland,
+    );
     if !missing.is_empty() {
         tracing::info!(actions = ?missing, "actions not available here");
     }
@@ -431,14 +443,11 @@ fn try_connect(p: &mut screen::Screen, tx: &mpsc::UnboundedSender<DeckEvent>) ->
 
 /// Shell notification on plug-in; not at login with the deck already there.
 fn notify_connected(runner: &dyn luneodeck_core::CommandRunner, deck: &Deck) {
-    let spec = luneodeck_core::CommandSpec::notification(
+    runner.notify(&luneodeck_core::Notification::new(
         format!("{} connected", deck.model.display_name()),
         "",
         false,
-    );
-    if let Err(e) = runner.spawn(&spec) {
-        tracing::warn!(error = %e, "connect notification failed");
-    }
+    ));
 }
 
 /// Returns whether setup ran (first start after installing this version).

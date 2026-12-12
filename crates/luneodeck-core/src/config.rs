@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::command::{CommandRunner, CommandSpec};
+use crate::command::{CommandRunner, Notification};
 use crate::model::Model;
 
 /// Action that opens a folder; its `folder` arg names an entry of `[folders]`.
@@ -406,10 +406,11 @@ impl Store {
 
 fn notify_error(runner: &dyn CommandRunner, e: &ConfigError) {
     tracing::warn!(error = %e, "invalid config, keeping last valid one");
-    let spec = CommandSpec::notification("luneodeck config error", e.to_string(), true);
-    if let Err(e) = runner.spawn(&spec) {
-        tracing::warn!(error = %e, "config error notification failed");
-    }
+    runner.notify(&Notification::new(
+        "luneodeck config error",
+        e.to_string(),
+        true,
+    ));
 }
 
 fn parse_toml<T: serde::de::DeserializeOwned>(src: &str, path: &Path) -> Result<T, ConfigError> {

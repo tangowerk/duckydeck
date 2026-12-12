@@ -1,13 +1,13 @@
 //! External process execution.
 //!
-//! Every external process (brightnessctl, notify-send, apps) goes through
+//! Every external process (brightnessctl, apps) goes through
 //! [`CommandRunner`]. Production uses [`TokioRunner`]; tests use
 //! [`RecordingRunner`], which never spawns anything.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Default timeout for a single command.
@@ -30,22 +30,6 @@ impl CommandSpec {
         }
     }
 
-    /// A desktop notification from luneodeck (`notify-send`); `critical`
-    /// keeps it on screen until dismissed.
-    pub fn notification(
-        summary: impl Into<String>,
-        body: impl Into<String>,
-        critical: bool,
-    ) -> Self {
-        let spec = Self::new("notify-send").arg("--app-name=luneodeck");
-        let spec = if critical {
-            spec.args(["-u", "critical"])
-        } else {
-            spec
-        };
-        spec.args(["--".to_owned(), summary.into(), body.into()])
-    }
-
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
         self.args.push(arg.into());
         self
@@ -64,6 +48,46 @@ impl CommandSpec {
         self.timeout = timeout;
         self
     }
+}
+
+/// A desktop notification from luneodeck.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub summary: String,
+    pub body: String,
+    /// Stays on screen until dismissed.
+    pub critical: bool,
+}
+
+impl Notification {
+    pub fn new(summary: impl Into<String>, body: impl Into<String>, critical: bool) -> Self {
+        Self {
+            summary: summary.into(),
+            body: body.into(),
+            critical,
+        }
+    }
+
+    /// The same notification as a `notify-send` command.
+    pub fn command(&self) -> CommandSpec {
+        let spec = CommandSpec::new("notify-send").arg("--app-name=luneodeck");
+        let spec = if self.critical {
+            spec.args(["-u", "critical"])
+        } else {
+            spec
+        };
+        spec.args(["--", &self.summary, &self.body])
+    }
+}
+
+type Notifier = Box<dyn Fn(Notification) + Send + Sync>;
+
+static NOTIFIER: OnceLock<Notifier> = OnceLock::new();
+
+/// Sends [`TokioRunner`] notifications through `f` (the daemon's D-Bus
+/// client) instead of `notify-send`. Only the first call counts.
+pub fn set_notifier(f: impl Fn(Notification) + Send + Sync + 'static) {
+    let _ = NOTIFIER.set(Box::new(f));
 }
 
 /// Result of a finished command.
@@ -116,6 +140,13 @@ pub trait CommandRunner: Send + Sync {
     ) -> Result<(), CommandError> {
         let _ = on_fail;
         self.spawn(spec)
+    }
+
+    /// Shows a desktop notification; by default with `notify-send`.
+    fn notify(&self, n: &Notification) {
+        if let Err(e) = self.spawn(&n.command()) {
+            tracing::warn!(summary = %n.summary, error = %e, "notification failed");
+        }
     }
 }
 
@@ -233,6 +264,17 @@ impl CommandRunner for TokioRunner {
         });
         Ok(())
     }
+
+    fn notify(&self, n: &Notification) {
+        match NOTIFIER.get() {
+            Some(f) => f(n.clone()),
+            None => {
+                if let Err(e) = self.spawn(&n.command()) {
+                    tracing::warn!(summary = %n.summary, error = %e, "notification failed");
+                }
+            }
+        }
+    }
 }
 
 /// How a [`RecordingRunner`] call was made.
@@ -311,13 +353,16 @@ mod tests {
 
     #[test]
     fn notification_lines() {
-        let line = |s: CommandSpec| format!("{} {}", s.program, s.args.join(" "));
+        let line = |n: Notification| {
+            let s = n.command();
+            format!("{} {}", s.program, s.args.join(" "))
+        };
         assert_eq!(
-            line(CommandSpec::notification("-x", "body", false)),
+            line(Notification::new("-x", "body", false)),
             "notify-send --app-name=luneodeck -- -x body"
         );
         assert_eq!(
-            line(CommandSpec::notification("T", "", true)),
+            line(Notification::new("T", "", true)),
             "notify-send --app-name=luneodeck -u critical -- T "
         );
     }

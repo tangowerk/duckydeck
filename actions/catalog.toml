@@ -1,4 +1,4 @@
-# Built-in command actions: "run a command + show an icon".
+# Built-in command actions: "run a command (or a native call) + show an icon".
 # Every entry is checked by the catalog test (icons exist, placeholders
 # complete, programs named).
 #
@@ -10,54 +10,55 @@
 # as a selection in the editor).
 # An action is offered only if every program of `requires` (default: the
 # program of `run`) is on PATH; `dispatch` entries only under Hyprland.
+# `native` entries are calls the daemon makes itself (D-Bus to logind,
+# BlueZ, power-profiles-daemon; the audio server), offered when their
+# system service is there. No process is started for them.
 
 # ── System ────────────────────────────────────────────────────────────
 [system.lock]
-label = "Lock"
-icon  = "lock"
-run   = ["loginctl", "lock-session", "auto"]
+label  = "Lock"
+icon   = "lock"
+native = ["lock"]
 
 [system.suspend]
-label = "Suspend"
-icon  = "suspend"
-run   = ["systemctl", "suspend"]
+label  = "Suspend"
+icon   = "suspend"
+native = ["suspend"]
 
 [system.reboot]
 label   = "Reboot"
 icon    = "reboot"
-run     = ["systemctl", "reboot"]
+native  = ["reboot"]
 confirm = "long-press"
 
 [system.shutdown]
 label   = "Power off"
 icon    = "power"
-run     = ["systemctl", "poweroff"]
+native  = ["power-off"]
 confirm = "long-press"
 
 [system.logout]
 label   = "Log out"
 icon    = "logout"
-run     = ["loginctl", "terminate-session", "auto"]
+native  = ["logout"]
 confirm = "long-press"
 
 [system.bluetooth]
 label    = "Bluetooth"
 icon     = { on = "bluetooth", off = "bluetooth-off" }
-run      = ["sh", "-c", "if bluetoothctl show | grep -q 'Powered: yes'; then bluetoothctl power off; else bluetoothctl power on; fi"]
-requires = ["bluetoothctl"]
-# No change event; the exit code is the state.
-state    = { command = ["sh", "-c", "bluetoothctl show | grep -q 'Powered: yes'"], refresh = ["bluetooth"] }
+native   = ["bluetooth-power"]
+state    = { builtin = "bluetooth-powered", refresh = ["bluetooth"] }
 text     = { builtin = "bluetooth-device", refresh = ["bluetooth"] }
 
 [system.power_profile]
 label    = "Power profile"
 icon     = "power-profile"
-run      = ["powerprofilesctl", "set", "{profile}"]
+native   = ["power-profile", "{profile}"]
 defaults = { profile = "balanced" }
 choices  = { profile = ["power-saver", "balanced", "performance"] }
 choice_icons = { profile = { "power-saver" = "power-saver", "balanced" = "power-profile", "performance" = "power-performance" } }
 # The key lights up when its profile is active.
-text     = { command = ["powerprofilesctl", "get"], refresh = ["power-profile"], active = "profile" }
+text     = { builtin = "power-profile", refresh = ["power-profile"], active = "profile" }
 
 [system.keyboard_backlight]
 label    = "Key light"
@@ -72,8 +73,7 @@ text     = { builtin = "keyboard-backlight" }
 label    = "Output"
 icon     = "audio-output-switch"
 # Next sink after the default one, wrapping around.
-run      = ["sh", "-c", "c=$(pactl get-default-sink); n=$(pactl list short sinks | awk -v c=\"$c\" '{ s[NR] = $2; if ($2 == c) i = NR } END { if (NR) print s[i % NR + 1] }'); [ -n \"$n\" ] && pactl set-default-sink \"$n\""]
-requires = ["pactl"]
+native   = ["next-output"]
 text     = { builtin = "audio-output", refresh = ["audio"] }
 
 # ── Capture ───────────────────────────────────────────────────────────

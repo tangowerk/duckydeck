@@ -42,7 +42,10 @@ built-in profile; your profiles name the model they are made for (`device = "mk2
 get volume, mute and brightness as keys; the Neo's touch keys turn the pages.
 Window and workspace actions need Hyprland; everything else works on any Wayland desktop.
 Audio (volume, microphone, app volume) talks to PipeWire directly over its PulseAudio
-socket (`pipewire-pulse`, or PulseAudio itself) – no `pactl`/`wpctl` processes.
+socket (`pipewire-pulse`, or PulseAudio itself) – no `pactl`/`wpctl` processes. Session,
+power, Bluetooth and power-profile keys and luneodeck's own notifications go over D-Bus
+(logind, BlueZ, power-profiles-daemon, the notification server) – no `loginctl`,
+`systemctl`, `bluetoothctl`, `powerprofilesctl` or `notify-send` processes.
 
 ## Install
 
@@ -59,7 +62,7 @@ duckydeck if that is installed.
 Then plug the deck in (or replug it). That's all: the package ships a udev rule
 (access without root, starts the daemon on plug-in) and a systemd user service
 for every user. You get a “Stream Deck + connected” notification. Actions whose
-programs are missing (see the optional dependencies) show a warning icon.
+programs or system services are missing (see the optional dependencies) show a warning icon.
 
 ## Use
 

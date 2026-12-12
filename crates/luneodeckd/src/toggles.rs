@@ -1,7 +1,7 @@
 //! Toggle states of catalog actions (`state` in the catalog).
 //!
 //! File states are watched with inotify on the nearest existing directory;
-//! command states run at startup and shortly after each press (the screen
+//! command and built-in states are read at startup and shortly after each press (the screen
 //! sends the action id). A press flips a file state right away and holds the
 //! guess until the file changes or `HOLD` runs out: scripts like screen
 //! recording write or remove their file only seconds later. Every change goes
@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use inotify::{Inotify, WatchMask, Watches};
 use luneodeck_core::catalog::Catalog;
-use luneodeck_core::toggle::{StateSource, Toggle};
+use luneodeck_core::toggle::{StateBuiltin, StateSource, Toggle};
 use luneodeck_core::{CommandRunner, CommandSpec, TokioRunner};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_stream::StreamExt;
@@ -189,6 +189,12 @@ fn file_state(state: &StateSource, path: &Path) -> Option<Toggle> {
 }
 
 async fn command_state(state: &StateSource) -> Option<Toggle> {
+    if let Some(b) = state.builtin {
+        let on = match b {
+            StateBuiltin::BluetoothPowered => crate::system::bluetooth_powered().await?,
+        };
+        return Some(Toggle { on, since: None });
+    }
     let (program, args) = state.command.split_first()?;
     let spec = CommandSpec::new(program.clone()).args(args.to_vec());
     let out = match TokioRunner.run(&spec).await {

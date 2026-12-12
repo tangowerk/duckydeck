@@ -1,8 +1,9 @@
 //! Toggle state of catalog actions (`state = { … }` in the catalog).
 //!
 //! A state comes from a file (exists = on, or a JSON bool inside it) that the
-//! daemon watches with inotify, or from a command that runs at startup and
-//! after each press of the action. Nothing is polled.
+//! daemon watches with inotify, from a command that runs at startup and
+//! after each press of the action, or from a system service the daemon asks
+//! itself. Nothing is polled.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -17,6 +18,8 @@ pub struct StateSource {
     /// Status command, run at startup and after a press.
     #[serde(default)]
     pub command: Vec<String>,
+    /// Built-in source the daemon reads itself.
+    pub builtin: Option<StateBuiltin>,
     /// Top-level JSON bool key in the file or command output. Without it a
     /// file counts as on when it exists, a command when it succeeds.
     pub json: Option<String>,
@@ -32,9 +35,17 @@ pub struct StateSource {
 }
 
 impl StateSource {
-    /// Exactly one of `file` and `command`; `elapsed` needs a file.
+    /// Exactly one of `file`, `command` and `builtin`; `elapsed` needs a
+    /// file, `json` a file or command.
     pub fn is_valid(&self) -> bool {
-        self.file.is_some() != !self.command.is_empty() && (!self.elapsed || self.file.is_some())
+        let sources = [
+            self.file.is_some(),
+            !self.command.is_empty(),
+            self.builtin.is_some(),
+        ];
+        sources.iter().filter(|&&s| s).count() == 1
+            && (!self.elapsed || self.file.is_some())
+            && (self.json.is_none() || self.builtin.is_none())
     }
 
     pub fn path(&self, home: &Path) -> Option<PathBuf> {
@@ -62,6 +73,13 @@ impl StateSource {
             Some(_) => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StateBuiltin {
+    /// The Bluetooth adapter is powered (BlueZ).
+    BluetoothPowered,
 }
 
 fn json_bool(text: &str, key: &str) -> Option<bool> {
@@ -105,6 +123,9 @@ mod tests {
         assert!(!src("file = \"a\"\ncommand = [\"x\"]").is_valid());
         assert!(!src("json = \"a\"").is_valid());
         assert!(!src("command = [\"x\"]\nelapsed = true").is_valid());
+        assert!(src("builtin = \"bluetooth-powered\"").is_valid());
+        assert!(!src("builtin = \"bluetooth-powered\"\ncommand = [\"x\"]").is_valid());
+        assert!(!src("builtin = \"bluetooth-powered\"\njson = \"a\"").is_valid());
     }
 
     #[test]

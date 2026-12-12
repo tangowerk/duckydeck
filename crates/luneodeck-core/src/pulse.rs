@@ -261,6 +261,15 @@ impl Pulse {
                 }))
                 .await
             }
+            AudioOp::NextSink => {
+                let server: pa::ServerInfo = self.request(Command::GetServerInfo).await?;
+                let sinks: pa::SinkInfoList = self.request(Command::GetSinkInfoList).await?;
+                let names: Vec<&CStr> = sinks.iter().map(|s| s.name.as_c_str()).collect();
+                match next_sink(&names, server.default_sink_name.as_deref()) {
+                    Some(next) => self.ack(Command::SetDefaultSink(next.to_owned())).await,
+                    None => Ok(()),
+                }
+            }
         }
     }
 
@@ -321,6 +330,16 @@ impl Pulse {
         }
         kind
     }
+}
+
+/// The sink after `current` in server order, wrapping around; the first
+/// one when `current` is unknown. `None` without another sink to switch to.
+fn next_sink<'a>(sinks: &[&'a CStr], current: Option<&CStr>) -> Option<&'a CStr> {
+    let next = match sinks.iter().position(|s| Some(*s) == current) {
+        Some(i) => sinks[(i + 1) % sinks.len()],
+        None => *sinks.first()?,
+    };
+    (Some(next) != current).then_some(next)
 }
 
 /// The server socket: `PULSE_SERVER` (`unix:` only), then
@@ -431,6 +450,17 @@ mod tests {
 
     fn pct(p: u8) -> Volume {
         from_percent(p)
+    }
+
+    #[test]
+    fn next_sink_wraps() {
+        let sinks = [c"a", c"b", c"c"];
+        assert_eq!(next_sink(&sinks, Some(c"a")), Some(c"b"));
+        assert_eq!(next_sink(&sinks, Some(c"c")), Some(c"a"));
+        assert_eq!(next_sink(&sinks, Some(c"gone")), Some(c"a"));
+        assert_eq!(next_sink(&sinks, None), Some(c"a"));
+        assert_eq!(next_sink(&[c"a"], Some(c"a")), None);
+        assert_eq!(next_sink(&[], None), None);
     }
 
     #[test]
