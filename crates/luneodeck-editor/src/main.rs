@@ -25,7 +25,7 @@ use state::State;
 mod ui {
     slint::include_modules!();
 }
-use ui::{Editor, IconData, NestedData, ParamData, Row, SlotData};
+use ui::{Editor, IconData, LibraryData, NestedData, ParamData, Row, SlotData};
 
 /// Preview images of one page, and what they show.
 struct Shown {
@@ -48,6 +48,8 @@ struct App {
     icon_cache: std::collections::HashMap<String, slint::Image>,
     /// When the audio app list was last asked for.
     audio_asked: std::cell::Cell<Option<std::time::Instant>>,
+    /// Icon library being downloaded.
+    library_busy: Option<&'static str>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -67,6 +69,7 @@ fn main() -> anyhow::Result<()> {
         icons: Vec::new(),
         icon_cache: std::collections::HashMap::new(),
         audio_asked: std::cell::Cell::new(None),
+        library_busy: None,
     }));
     PENDING.with(|p| *p.borrow_mut() = Some(app.clone()));
     wire(&ui, &app);
@@ -252,6 +255,10 @@ fn wire(ui: &Editor, app: &Shared) {
                 ui.set_new_name(SharedString::new());
             }
         });
+    }
+    {
+        let (w, app) = (w.clone(), app.clone());
+        ui.on_library_toggle(move |id| library_toggle(&w, &app, &id));
     }
     {
         let (w, app) = (w.clone(), app.clone());
@@ -885,10 +892,80 @@ fn show_icons(ui: &Editor, a: &mut App, query: &str) {
     } else if State::has_icon_libraries() {
         format!("{n} icons")
     } else {
-        format!("{n} icons · more with an icon library: luneodeck icons library")
+        format!("{n} icons · more with an icon library (below)")
     };
     ui.set_icon_count(count.into());
     ui.set_icon_list(ModelRc::new(VecModel::from(list)));
+    show_libraries(ui, a);
+}
+
+/// The icon libraries with their state, for the picker.
+fn show_libraries(ui: &Editor, a: &App) {
+    use luneodeck_core::icon_libraries as libs;
+    let base = libs::dir();
+    let rows: Vec<LibraryData> = libs::LIBRARIES
+        .iter()
+        .map(|l| LibraryData {
+            id: l.id.into(),
+            name: format!("{} ({})", l.name, l.license).into(),
+            installed: base.as_deref().is_some_and(|b| libs::installed(b, l)),
+        })
+        .collect();
+    ui.set_libraries(ModelRc::new(VecModel::from(rows)));
+    ui.set_library_busy(a.library_busy.unwrap_or_default().into());
+}
+
+/// Installs a library that is missing (download on a helper thread) or
+/// removes an installed one; the picker shows the result.
+fn library_toggle(w: &slint::Weak<Editor>, app: &Shared, id: &str) {
+    use luneodeck_core::icon_libraries as libs;
+    let Some(ui) = w.upgrade() else { return };
+    let (Ok(lib), Some(base)) = (libs::get(id), libs::dir()) else {
+        return;
+    };
+    if app.borrow().library_busy.is_some() {
+        return;
+    }
+    if libs::installed(&base, lib) {
+        let note = match libs::remove(&base, lib) {
+            Ok(_) => format!("{} removed", lib.name),
+            Err(e) => format!("{}: {e}", lib.name),
+        };
+        ui.set_library_note(note.into());
+        let query = ui.get_icon_query();
+        show_icons(&ui, &mut app.borrow_mut(), &query);
+        return;
+    }
+    app.borrow_mut().library_busy = Some(lib.id);
+    ui.set_library_note(SharedString::new());
+    show_libraries(&ui, &app.borrow());
+    let w = w.clone();
+    std::thread::spawn(move || {
+        let result = std::fs::create_dir_all(&base)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?;
+                Ok(rt.block_on(libs::install(&luneodeck_core::TokioRunner, &base, lib))?)
+            });
+        let note = match result {
+            Ok(n) => format!("{} {}: {n} icons", lib.name, lib.version),
+            Err(e) => format!("{}: {e:#}", lib.name),
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            PENDING.with(|p| {
+                let Some(app) = p.borrow().clone() else {
+                    return;
+                };
+                app.borrow_mut().library_busy = None;
+                let Some(ui) = w.upgrade() else { return };
+                ui.set_library_note(note.into());
+                let query = ui.get_icon_query();
+                show_icons(&ui, &mut app.borrow_mut(), &query);
+            });
+        });
+    });
 }
 
 /// After an icon was put on a slot: closes the picker unless that failed;

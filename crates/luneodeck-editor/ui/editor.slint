@@ -12,6 +12,13 @@ export struct IconData {
     from: string,        // "", "user" or the library id
 }
 
+// A downloadable icon library in the icon picker.
+export struct LibraryData {
+    id: string,
+    name: string,        // "Tabler Icons (MIT)"
+    installed: bool,
+}
+
 // One step of a multi key or state of a toggle key.
 export struct NestedData {
     title: string,
@@ -202,6 +209,11 @@ export component Editor inherits Window {
     in-out property <bool> icons-open;
     in property <[IconData]> icon-list;
     in property <string> icon-count;     // "120 icons" …
+    in property <[LibraryData]> libraries;
+    in property <string> library-busy;   // id being downloaded, "" = none
+    in property <string> library-note;   // result of the last download
+    in-out property <string> icon-query;
+    callback library-toggle(string);     // install or remove
 
     // Profile tab.
     in-out property <int> tab;         // 0 slot, 1 profile
@@ -700,6 +712,7 @@ export component Editor inherits Window {
                                 text: "Choose…";
                                 clicked => {
                                     root.icons-open = true;
+                                    root.icon-query = "";
                                     root.search-icons("");
                                 }
                             }
@@ -940,6 +953,7 @@ export component Editor inherits Window {
                 }
                 icon-search := LineEdit {
                     placeholder-text: "Search icons (built-in, yours, installed libraries)";
+                    text <=> root.icon-query;
                     init => { self.focus(); }
                     edited(t) => { root.search-icons(t); }
                 }
@@ -974,6 +988,29 @@ export component Editor inherits Window {
                         ta := TouchArea {
                             clicked => { root.pick-icon(i); }
                         }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Icon libraries";
+                        color: #aaaaaa;
+                        vertical-alignment: center;
+                        font-size: 11px;
+                    }
+                    for l in root.libraries: Button {
+                        text: root.library-busy == l.id ? "Downloading " + l.name + "…"
+                            : (l.installed ? "Remove " + l.name : "Install " + l.name);
+                        enabled: root.library-busy == "";
+                        clicked => { root.library-toggle(l.id); }
+                    }
+                    Text {
+                        text: root.library-note;
+                        color: #777777;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        font-size: 11px;
+                        overflow: elide;
                     }
                 }
                 HorizontalLayout {
