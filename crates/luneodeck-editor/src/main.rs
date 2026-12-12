@@ -177,6 +177,12 @@ fn wire(ui: &Editor, app: &Shared) {
     on!(on_redo, |a| a.state.redo());
     on!(on_remove_page, |a| a.state.remove_page());
     on!(on_move_page, |a, by| a.state.move_page(by as isize));
+    on!(on_drop_page, |a, from, to| {
+        let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
+            return Ok(());
+        };
+        a.state.move_page_to(from, to)
+    });
     on!(on_open_folder, |a| {
         let folder = a
             .state

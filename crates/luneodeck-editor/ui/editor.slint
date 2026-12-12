@@ -131,19 +131,24 @@ component Tile inherits Rectangle {
 component PageButton inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    in property <bool> target;     // a dragged page would land here
     callback clicked();
+    callback drag-moved(length, length);
+    callback dropped(length, length);
     width: 34px;
     height: 30px;
     border-radius: 5px;
-    border-width: 1px;
-    border-color: #444444;
+    border-width: target ? 2px : 1px;
+    border-color: target ? #e8a33d : #444444;
     background: active ? #3a3a3a : (touch.has-hover ? #262626 : transparent);
     Text {
         text: root.text;
         color: #dddddd;
     }
-    touch := TouchArea {
-        clicked => { root.clicked(); }
+    touch := DragArea {
+        tap => { root.clicked(); }
+        drag-moved(x, y) => { root.drag-moved(x, y); }
+        dropped(x, y) => { root.dropped(x, y); }
     }
 }
 
@@ -220,6 +225,7 @@ export component Editor inherits Window {
     callback add-page();
     callback remove-page();
     callback move-page(int);
+    callback drop-page(int, int);      // page dragged to another place
     callback open-folder();
     callback close-folder();
     callback rename-folder(string);
@@ -259,6 +265,17 @@ export component Editor inherits Window {
     property <length> drag-x;
     property <length> drag-y;
     property <int> drag-over;
+
+    // Page drag: the page that moves and where it would land (1-based).
+    property <int> drag-page;
+    property <int> drag-page-over;
+
+    function page-at(x: length, y: length) -> int {
+        if abs(y - (page-row.absolute-position.y + page-row.height / 2)) > 40px {
+            return 0;
+        }
+        return max(1, min(root.pages, floor((x - page-row.absolute-position.x) / 42px) + 1));
+    }
 
     function slot-of(dial: bool, index: int) -> int {
         return dial ? -index : index;
@@ -373,10 +390,26 @@ export component Editor inherits Window {
                         current-index <=> root.profile-index;
                         selected => { root.choose-profile(self.current-index); }
                     }
-                    for i in root.pages: PageButton {
-                        text: i + 1;
-                        active: root.page == i + 1;
-                        clicked => { root.choose-page(i + 1); }
+                    page-row := HorizontalLayout {
+                        spacing: 8px;
+                        for i in root.pages: PageButton {
+                            text: i + 1;
+                            active: root.page == i + 1;
+                            target: root.drag-page != 0 && root.drag-page-over == i + 1
+                                && root.drag-page != i + 1;
+                            clicked => { root.choose-page(i + 1); }
+                            drag-moved(x, y) => {
+                                root.drag-page = i + 1;
+                                root.drag-page-over = root.page-at(x, y);
+                            }
+                            dropped(x, y) => {
+                                let to = root.page-at(x, y);
+                                if to != 0 && to != i + 1 { root.drop-page(i + 1, to); }
+                                root.drag-page = 0;
+                                root.drag-page-over = 0;
+                                keys-scope.focus();
+                            }
+                        }
                     }
                     Button {
                         text: "+ Page";

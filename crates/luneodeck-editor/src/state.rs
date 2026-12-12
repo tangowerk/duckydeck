@@ -761,12 +761,20 @@ impl State {
         let Location::Page(n) = self.at else {
             anyhow::bail!("open a page first");
         };
-        let pages = self.current().map_or(0, |p| p.pages.len());
         let to = n.saturating_add_signed(by);
-        if to == 0 || to > pages || to == n {
+        if to == 0 {
             return Ok(());
         }
-        self.change(|src| edit::page_move(src, n, to))?;
+        self.move_page_to(n, to)
+    }
+
+    /// Moves page `from` to place `to` (drag and drop) and shows it.
+    pub fn move_page_to(&mut self, from: usize, to: usize) -> Result<()> {
+        let pages = self.current().map_or(0, |p| p.pages.len());
+        if from == 0 || from > pages || to == 0 || to > pages || to == from {
+            return Ok(());
+        }
+        self.change(|src| edit::page_move(src, from, to))?;
         self.at = Location::Page(to);
         Ok(())
     }
