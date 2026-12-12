@@ -14,6 +14,8 @@ slint = "1.19"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # PNG icons for the icon picker.
 resvg.workspace = true
+# Runs the async PulseAudio client (app list) on a helper thread.
+tokio.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"

@@ -45,6 +45,8 @@ struct App {
     icons: Vec<state::IconChoice>,
     /// Decoded icon images by source and name.
     icon_cache: std::collections::HashMap<String, slint::Image>,
+    /// When the audio app list was last asked for.
+    audio_asked: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -63,6 +65,7 @@ fn main() -> anyhow::Result<()> {
         pending_note: None,
         icons: Vec::new(),
         icon_cache: std::collections::HashMap::new(),
+        audio_asked: std::cell::Cell::new(None),
     }));
     PENDING.with(|p| *p.borrow_mut() = Some(app.clone()));
     wire(&ui, &app);
@@ -441,6 +444,9 @@ fn refresh(ui: &Editor, app: &Shared) {
             _ => Vec::new(),
         };
         ui.set_params(ModelRc::new(VecModel::from(params)));
+        if s.wants_audio_apps() {
+            ask_audio_apps(ui, &a);
+        }
         let (name, own, data) = s.slot_icon().unwrap_or_default();
         ui.set_icon_image(icon_image(&data));
         ui.set_icon_name(name.into());
@@ -680,6 +686,50 @@ fn learn(ui: &Editor, app: &Shared) {
             eprintln!("luneodeck-editor: learn mode off: {e:#}");
         }
     });
+}
+
+/// Fetches the apps playing audio on a helper thread (at most every few
+/// seconds) and shows the inspector again when they changed.
+fn ask_audio_apps(ui: &Editor, a: &App) {
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
+    if a.audio_asked.get().is_some_and(|t| t.elapsed() < AGAIN) {
+        return;
+    }
+    a.audio_asked.set(Some(std::time::Instant::now()));
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let Some(apps) = audio_apps() else { return };
+        let _ = slint::invoke_from_event_loop(move || {
+            PENDING.with(|p| {
+                let Some(app) = p.borrow().clone() else {
+                    return;
+                };
+                if app.borrow().state.audio_apps == apps {
+                    return;
+                }
+                app.borrow_mut().state.audio_apps = apps;
+                if let Some(ui) = w.upgrade() {
+                    refresh(&ui, &app);
+                }
+            });
+        });
+    });
+}
+
+/// Apps with audio streams, from the audio server; `None` without one.
+fn audio_apps() -> Option<Vec<String>> {
+    use luneodeck_core::pulse::{Pulse, client_name};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let mut pulse = Pulse::connect(&client_name("luneodeck-editor"))
+            .await
+            .ok()?;
+        let streams = pulse.streams().await.ok()?;
+        Some(luneodeck_core::app_audio::apps(&streams))
+    })
 }
 
 /// Fills the icon picker for `query`.

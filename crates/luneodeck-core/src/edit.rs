@@ -94,6 +94,37 @@ pub fn page_add(src: &str) -> Result<String, EditError> {
     finish(doc)
 }
 
+/// Adds an empty folder `name` (letters, digits, `-` and `_`); its keys
+/// are set like those of a page.
+pub fn folder_add(src: &str, name: &str) -> Result<String, EditError> {
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err(invalid(format!(
+            "invalid folder name {name:?} (use letters, digits, - and _)"
+        )));
+    }
+    let mut doc = parse(src)?;
+    let folders = doc.entry("folders").or_insert_with(|| {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        Item::Table(t)
+    });
+    let Some(folders) = folders.as_table_mut() else {
+        return Err(invalid("`folders` must be a table"));
+    };
+    if folders.contains_key(name) {
+        return Err(invalid(format!("folder {name:?} already exists")));
+    }
+    let mut folder = Table::new();
+    folder.insert("keys", toml_edit::value(Array::new()));
+    folders.insert(name, Item::Table(folder));
+    finish(doc)
+}
+
 /// Removes page `n` (1-based); the last remaining page stays.
 pub fn page_remove(src: &str, n: usize) -> Result<String, EditError> {
     let mut doc = parse(src)?;
@@ -597,6 +628,23 @@ keys = [{ action = "capture.qr" }]
             back.contains(r#"keys = [{ action = "system.suspend" }]"#),
             "{back}"
         );
+    }
+
+    #[test]
+    fn folders_are_added_empty_at_the_end() {
+        let src = "name = \"T\"\n\n[[pages]]\nkeys = [{ action = \"system.lock\" }]\n";
+        let out = folder_add(src, "tools").unwrap();
+        let p = Profile::parse(&out, Path::new("p")).unwrap();
+        assert!(p.folders["tools"].keys.is_empty());
+        assert!(out.find("[[pages]]") < out.find("[folders.tools]"), "{out}");
+        let out = folder_add(&out, "media_2").unwrap();
+        assert!(
+            out.find("[folders.tools]") < out.find("[folders.media_2]"),
+            "{out}"
+        );
+        assert!(folder_add(&out, "tools").is_err());
+        assert!(folder_add(src, "two words").is_err());
+        assert!(folder_add(src, "").is_err());
     }
 
     #[test]

@@ -34,6 +34,9 @@ pub struct State {
     pub clip: Option<Clip>,
     /// Installed apps, for `app` parameters.
     pub apps: Vec<App>,
+    /// Apps playing audio right now (from the audio server), for
+    /// `audio app` parameters.
+    pub audio_apps: Vec<String>,
 }
 
 /// Where an icon of the picker comes from.
@@ -117,6 +120,7 @@ impl State {
             undone: 0,
             clip: None,
             apps: apps::scan(&apps::dirs()),
+            audio_apps: Vec::new(),
         })
     }
 
@@ -512,7 +516,20 @@ impl State {
                 .iter()
                 .map(|a| (a.id.clone(), a.name.clone()))
                 .collect(),
-            ParamKind::Text | ParamKind::Integer | ParamKind::AudioApp | ParamKind::List => {
+            ParamKind::AudioApp => {
+                let mut list = vec![(String::new(), "Any (first playing)".to_owned())];
+                list.extend(self.audio_apps.iter().map(same));
+                // Keep the current value choosable while the app is quiet.
+                if let Some(v) = self
+                    .selected_binding()
+                    .map(|b| arg_text(b, &p.name))
+                    .filter(|v| !v.is_empty() && !self.audio_apps.contains(v))
+                {
+                    list.push(same(&v));
+                }
+                list
+            }
+            ParamKind::Text | ParamKind::Integer | ParamKind::List => {
                 return None;
             }
         })
@@ -567,6 +584,13 @@ impl State {
         }
         out.truncate(ICON_LIMIT);
         out
+    }
+
+    /// Whether the selected slot has a parameter listing audio apps.
+    pub fn wants_audio_apps(&self) -> bool {
+        self.selected_binding()
+            .and_then(|b| self.item(&b.action))
+            .is_some_and(|i| i.params.iter().any(|p| p.kind == ParamKind::AudioApp))
     }
 
     /// Whether any icon library is installed (searched by `icons`).
@@ -700,21 +724,41 @@ impl State {
     /// Puts action `id` with its defaults on the selected slot.
     pub fn assign(&mut self, id: &str) -> Result<()> {
         let slot = self.slot_ref().context("select a key or dial first")?;
-        let binding = self.new_binding(id)?;
-        self.change(|src| edit::set(src, &slot, Some(&binding)))
+        let (binding, folder) = self.new_binding(id)?;
+        self.change(|src| match &folder {
+            Some(f) => edit::set(&edit::folder_add(src, f)?, &slot, Some(&binding)),
+            None => edit::set(src, &slot, Some(&binding)),
+        })
+    }
+
+    /// A folder name not used in the shown profile.
+    fn free_folder(&self) -> String {
+        let used = |n: &str| self.current().is_some_and(|p| p.folders.contains_key(n));
+        std::iter::once("folder".to_owned())
+            .chain((2..).map(|n| format!("folder-{n}")))
+            .find(|n| !used(n))
+            .unwrap_or_default()
     }
 
     /// A fresh binding of action `id`: required parameters without a
     /// default get the first value they can take, to be changed in the
-    /// inspector.
-    fn new_binding(&self, id: &str) -> Result<serde_json::Value> {
+    /// inspector; a folder key gets a new empty folder (returned as the
+    /// second value, to be created with the binding).
+    fn new_binding(&self, id: &str) -> Result<(serde_json::Value, Option<String>)> {
         let mut args = serde_json::Map::new();
+        let mut folder = None;
         if let Some(item) = self.item(id) {
             for p in item
                 .params
                 .iter()
                 .filter(|p| p.default.is_none() && !p.optional)
             {
+                if p.kind == ParamKind::Folder {
+                    let name = self.free_folder();
+                    args.insert(p.name.clone(), serde_json::Value::String(name.clone()));
+                    folder = Some(name);
+                    continue;
+                }
                 let first = self
                     .options(p)
                     .and_then(|o| o.into_iter().next())
@@ -733,7 +777,7 @@ impl State {
         if !args.is_empty() {
             b["args"] = serde_json::Value::Object(args);
         }
-        Ok(b)
+        Ok((b, folder))
     }
 
     pub fn clear(&mut self) -> Result<()> {
@@ -1070,12 +1114,13 @@ mod tests {
             name: "Editor".into(),
             wm_class: None,
         }];
-        let b = s.new_binding("launcher.app").unwrap();
+        let (b, folder) = s.new_binding("launcher.app").unwrap();
         assert_eq!(b["args"]["app"], "org.example.Editor");
+        assert_eq!(folder, None);
         s.apps.clear();
         assert!(s.new_binding("launcher.app").is_err());
         assert_eq!(
-            s.new_binding("system.lock").unwrap(),
+            s.new_binding("system.lock").unwrap().0,
             serde_json::json!({ "action": "system.lock" })
         );
         // Nothing was written, so there is no directory to remove.
@@ -1115,6 +1160,29 @@ mod tests {
         s.undo().unwrap();
         assert_eq!(s.selected_binding().unwrap().icon.as_deref(), Some("power"));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn folder_keys_get_a_new_folder() {
+        let dir = std::env::temp_dir().join(format!("ld-editor-f-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::with_dir(dir.clone()).unwrap();
+        let before = s.current().unwrap().folders.len();
+        s.selected = Some((Kind::Key, 5));
+        s.assign("structure.folder").unwrap();
+        let p = s.current().unwrap();
+        assert_eq!(p.folders.len(), before + 1);
+        assert!(p.folders["folder"].keys.is_empty());
+        let b = s.selected_binding().unwrap();
+        assert_eq!(State::folder_of(b), Some("folder"));
+        s.selected = Some((Kind::Key, 6));
+        s.assign("structure.folder").unwrap();
+        assert!(s.current().unwrap().folders.contains_key("folder-2"));
+        // One undo removes key and folder together.
+        s.undo().unwrap();
+        assert!(!s.current().unwrap().folders.contains_key("folder-2"));
+        assert!(s.current().unwrap().folders.contains_key("folder"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
